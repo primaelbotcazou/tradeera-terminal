@@ -52,3 +52,16 @@ lib/sources/    connecteurs : cftc, fred, yahoo, calendar, trump, rss
 lib/analytics   heatmap, force des devises, saisonnalité
 components/     UI (panels, jauges, sparklines), graphiques (Lightweight Charts, ECharts)
 ```
+
+## Graphique (Vela)
+
+La page `/chart` embarque **Vela™ de LuxAlgo** (Apache-2.0) : espace de travail type TradingView
+(outils de dessin, 70+ indicateurs, multi-intervalles, sauvegarde locale). Données :
+`lib/vela/olinProvider.ts` (indices, FX, matières premières via `/api/candles`) et Binance (crypto, temps réel).
+Indicateurs maison en TypeScript dans `lib/vela/indicators.ts` (COT Index, ruban de tendance).
+
+**Pine Script** : moteur `@luxalgo/vela-pinets` + `pinets`, sous licence **AGPL-3.0**.
+Activé pour la démo. Avant un lancement commercial : soit publier le code du site sous AGPL,
+soit obtenir une licence commerciale, soit retirer le moteur (supprimer l'import
+`@luxalgo/vela-pinets` et l'option `engines` dans `components/charts/VelaTerminal.tsx`,
+puis `npm rm @luxalgo/vela-pinets pinets`).

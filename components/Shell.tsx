@@ -8,6 +8,7 @@ import CommandPalette from "./CommandPalette";
 
 const NAV = [
   { href: "/", label: "Vue d'ensemble", icon: "M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z" },
+  { href: "/chart", label: "Graphique", icon: "M4 4v16h16M8 15l3-4 3 2 5-7" },
   { href: "/cot", label: "COT Positioning", icon: "M4 19V9m5 10V5m5 14v-7m5 7V3" },
   { href: "/macro", label: "Macro Pulse", icon: "M3 17l5-6 4 4 5-8 4 5M3 21h18" },
   { href: "/trump", label: "Trump Monitor", icon: "M4 5h16v10H8l-4 4V5Zm4 4h8m-8 3h5" },

@@ -5,10 +5,10 @@ import { cached, fetchJson } from "../http";
 // (endpoint "spark"), on limite la concurrence, on réessaie avec pause, et on garde la dernière valeur connue.
 
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume: number }
-export interface Series { symbol: string; price: number; prevClose: number; currency?: string; candles: Candle[] }
+export interface Series { symbol: string; price: number; prevClose: number; currency?: string; gmtoffset?: number; candles: Candle[] }
 
 interface ChartResult {
-  meta: { regularMarketPrice: number; chartPreviousClose?: number; previousClose?: number; currency?: string; symbol: string };
+  meta: { regularMarketPrice: number; chartPreviousClose?: number; previousClose?: number; currency?: string; symbol: string; gmtoffset?: number };
   timestamp?: number[];
   indicators: { quote: Array<{ open: (number | null)[]; high: (number | null)[]; low: (number | null)[]; close: (number | null)[]; volume: (number | null)[] }> };
 }
@@ -97,6 +97,7 @@ export async function getSeries(symbol: string, interval: Interval = "1d", range
         price: res.meta.regularMarketPrice,
         prevClose: res.meta.chartPreviousClose ?? res.meta.previousClose ?? candles.at(-2)?.close ?? res.meta.regularMarketPrice,
         currency: res.meta.currency,
+        gmtoffset: res.meta.gmtoffset,
         candles,
       };
     } catch (e) {
