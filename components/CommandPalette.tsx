@@ -1,0 +1,73 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import clsx from "clsx";
+import { INSTRUMENTS, CLASS_LABEL } from "@/lib/instruments";
+
+export interface NavItem { href: string; label: string }
+
+// Palette de recherche (⌘K / Ctrl+K) : modules et actifs
+export default function CommandPalette({ nav }: { nav: NavItem[] }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [i, setI] = useState(0);
+  const router = useRouter();
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setOpen((o) => !o); }
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onOpen = () => setOpen(true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("open-palette", onOpen);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("open-palette", onOpen); };
+  }, []);
+  useEffect(() => { if (open) { setQ(""); setI(0); setTimeout(() => input.current?.focus(), 10); } }, [open]);
+
+  const items = useMemo(() => {
+    const all = [
+      ...nav.map((n) => ({ key: n.href, label: n.label, sub: "Module", href: n.href })),
+      ...INSTRUMENTS.map((x) => ({ key: x.id, label: x.name, sub: `${CLASS_LABEL[x.cls]} · ${x.id}`, href: `/?a=${x.id}` })),
+    ];
+    const s = q.trim().toLowerCase();
+    return s ? all.filter((x) => `${x.label} ${x.sub}`.toLowerCase().includes(s)) : all;
+  }, [q, nav]);
+
+  const go = (href: string) => {
+    setOpen(false);
+    if (href.startsWith("/?a=")) { router.push(href); window.dispatchEvent(new CustomEvent("select-asset", { detail: href.slice(4) })); }
+    else router.push(href);
+  };
+
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-[12vh] backdrop-blur-sm" onClick={() => setOpen(false)}>
+      <div className="panel w-full max-w-lg overflow-hidden shadow-2xl fade-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-3 border-b border-line px-4">
+          <svg viewBox="0 0 24 24" className="h-4 w-4 text-mute" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+          <input ref={input} value={q} onChange={(e) => { setQ(e.target.value); setI(0); }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") { e.preventDefault(); setI((x) => Math.min(items.length - 1, x + 1)); }
+              if (e.key === "ArrowUp") { e.preventDefault(); setI((x) => Math.max(0, x - 1)); }
+              if (e.key === "Enter" && items[i]) go(items[i].href);
+            }}
+            placeholder="Rechercher un module ou un actif…" className="h-12 flex-1 bg-transparent text-sm outline-none placeholder:text-mute" />
+          <kbd>Esc</kbd>
+        </div>
+        <ul className="max-h-80 overflow-y-auto p-1.5">
+          {items.map((x, k) => (
+            <li key={x.key}>
+              <button onMouseEnter={() => setI(k)} onClick={() => go(x.href)}
+                className={clsx("flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[13px]", k === i ? "bg-accent/12 text-fg" : "text-dim")}>
+                <span>{x.label}</span><span className="text-[10.5px] text-mute">{x.sub}</span>
+              </button>
+            </li>
+          ))}
+          {!items.length && <li className="px-3 py-6 text-center text-xs text-mute">Aucun résultat</li>}
+        </ul>
+      </div>
+    </div>
+  );
+}

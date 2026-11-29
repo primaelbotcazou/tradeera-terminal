@@ -31,6 +31,11 @@ export async function fetchText(url: string, revalidate = 60, timeoutMs = 12000)
     });
     if (!res.ok) throw new Error(`HTTP ${res.status} sur ${new URL(url).host}`);
     return await res.text();
+  } catch (e) {
+    const err = e as Error & { cause?: { code?: string; message?: string } };
+    if (err.message?.startsWith("HTTP")) throw err;
+    const why = err.name === "AbortError" ? "délai dépassé" : err.cause?.code || err.cause?.message || err.message;
+    throw new Error(`${new URL(url).host} injoignable (${why})`);
   } finally {
     clearTimeout(t);
   }

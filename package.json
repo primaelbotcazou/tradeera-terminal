@@ -1,5 +1,5 @@
 {
-  "name": "tradeera-terminal",
+  "name": "olin-terminal",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -11,6 +11,7 @@
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource/staatliches": "^5.3.0",
     "clsx": "^2.1.1",
     "echarts": "^6.1.0",
     "lightweight-charts": "^5.3.0",

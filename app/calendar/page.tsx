@@ -50,13 +50,13 @@ export default function CalendarPage() {
           <div className="max-h-[calc(100vh-230px)] overflow-y-auto">
             {days.map(([day, evs]) => (
               <div key={day}>
-                <div className="sticky top-0 z-10 border-b border-line bg-panel-2/95 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-gold backdrop-blur">{day}</div>
+                <div className="sticky top-0 z-10 border-b border-line bg-panel-2/95 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-accent backdrop-blur">{day}</div>
                 <table className="w-full text-[12px]">
                   <tbody>
                     {evs.map((e) => {
                       const past = new Date(e.date).getTime() < Date.now();
                       return (
-                        <tr key={e.id} className={clsx("border-b border-line/50", past && "opacity-50", e.id === nextId && "bg-gold/[0.07]")}>
+                        <tr key={e.id} className={clsx("border-b border-line/50", past && "opacity-50", e.id === nextId && "bg-accent/[0.08]")}>
                           <td className="num w-16 px-4 py-2 text-dim">{new Date(e.date).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</td>
                           <td className="w-16 px-1"><span className="font-semibold">{FLAGS[e.currency] || ""} {e.currency}</span></td>
                           <td className="w-10 px-1"><span className={clsx("block h-4 w-1.5 rounded-sm", IMPACT[e.impact].cls)} title={IMPACT[e.impact].label} /></td>

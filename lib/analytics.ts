@@ -1,28 +1,29 @@
 import { cached } from "./http";
 import { INSTRUMENTS, BY_ID, type Instrument } from "./instruments";
-import { getSeries, type Candle } from "./sources/yahoo";
+import { getSeries, getSpark, type Candle } from "./sources/yahoo";
 
 export interface HeatCell { id: string; name: string; cls: Instrument["cls"]; price: number; d1: number; w1: number; m1: number; m3: number; ytd: number; spark: number[] }
 
 const pct = (a: number, b: number | undefined) => (b ? ((a - b) / b) * 100 : 0);
 
 export async function getHeatmap(): Promise<HeatCell[]> {
-  return cached("heatmap", 60, async () => {
-    const res = await Promise.allSettled(
-      INSTRUMENTS.map(async (ins) => {
-        const s = await getSeries(ins.yahoo, "1d", "1y");
-        const c = s.candles;
-        const last = c.at(-1)!.close;
-        const year = new Date().getUTCFullYear();
-        const ytdBase = c.filter((k) => new Date(k.time * 1000).getUTCFullYear() < year).at(-1)?.close;
-        return {
-          id: ins.id, name: ins.name, cls: ins.cls, price: last,
-          d1: pct(last, c.at(-2)?.close), w1: pct(last, c.at(-6)?.close), m1: pct(last, c.at(-22)?.close),
-          m3: pct(last, c.at(-64)?.close), ytd: pct(last, ytdBase), spark: c.slice(-30).map((k) => k.close),
-        } satisfies HeatCell;
-      }),
-    );
-    return res.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  return cached("heatmap", 120, async () => {
+    // Une requête groupée pour tous les actifs (au lieu d'une par actif)
+    const data = await getSpark(INSTRUMENTS.map((i) => i.yahoo), "1y", "1d");
+    const year = new Date().getUTCFullYear();
+    return INSTRUMENTS.flatMap((ins) => {
+      const d = data[ins.yahoo];
+      if (!d || d.c.length < 2) return [];
+      const c = d.c, t = d.t;
+      const last = c.at(-1)!;
+      let ytdBase: number | undefined;
+      for (let k = 0; k < t.length; k++) if (new Date(t[k] * 1000).getUTCFullYear() < year) ytdBase = c[k];
+      return [{
+        id: ins.id, name: ins.name, cls: ins.cls, price: last,
+        d1: pct(last, c.at(-2)), w1: pct(last, c.at(-6)), m1: pct(last, c.at(-22)), m3: pct(last, c.at(-64)), ytd: pct(last, ytdBase),
+        spark: c.slice(-30),
+      } satisfies HeatCell];
+    });
   });
 }
 

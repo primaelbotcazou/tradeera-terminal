@@ -1,6 +1,6 @@
-# TradeEra Terminal
+# Olin Terminal
 
-Terminal macro et positionnement pour TradeEra / Olinvest : thème sombre, données en direct, graphiques TradingView Lightweight Charts.
+Terminal macro et positionnement pour Olinvest : thème sombre, données en direct, graphiques TradingView Lightweight Charts.
 
 ## Modules
 

@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import clsx from "clsx";
 import { useEffect, useState, type ReactNode } from "react";
 import TickerTape from "./TickerTape";
+import CommandPalette from "./CommandPalette";
 
 const NAV = [
   { href: "/", label: "Vue d'ensemble", icon: "M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z" },
@@ -13,6 +14,8 @@ const NAV = [
   { href: "/calendar", label: "Calendrier éco", icon: "M7 3v3m10-3v3M4 8h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm3 7h2m4 0h2m-8 4h2m4 0h2" },
   { href: "/heatmap", label: "Heatmap macro", icon: "M3 3h8v8H3V3Zm10 0h8v5h-8V3Zm0 7h8v11h-8V10ZM3 13h8v8H3v-8Z" },
   { href: "/seasonality", label: "Saisonnalité", icon: "M12 3a9 9 0 1 0 9 9M12 3v9h9M12 3a9 9 0 0 1 9 9" },
+  { href: "/options", label: "Options Flow", icon: "M4 20 10 8l4 6 6-10M14 4h6v6" },
+  { href: "/copier", label: "Trade Copier", icon: "M8 8h10v12H8zM6 16H4V4h12v2" },
 ];
 
 const SESSIONS = [
@@ -54,18 +57,30 @@ function Sessions() {
 export default function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
+  // Logo affiché seulement s'il existe dans public/logo.png
+  const [logo, setLogo] = useState<string | null>(null);
+  useEffect(() => {
+    const src = `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/logo.png`;
+    const img = new Image();
+    img.onload = () => setLogo(src);
+    img.src = src;
+  }, []);
   const current = NAV.find((n) => (n.href === "/" ? path === "/" : path.startsWith(n.href)));
   return (
     <div className="flex min-h-screen">
       <aside className={clsx(
-        "fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-line bg-[#070a0f]/95 backdrop-blur transition-transform lg:translate-x-0",
+        "fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-line bg-[#05071c]/95 backdrop-blur transition-transform lg:translate-x-0",
         open ? "translate-x-0" : "-translate-x-full",
       )}>
         <div className="flex h-14 items-center gap-2.5 border-b border-line px-5">
-          <div className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-gold to-[#b9802a] text-[13px] font-black text-black shadow-[0_0_20px_-4px_rgba(232,182,76,.6)]">TE</div>
+          <div className="brand-grad relative grid h-9 w-9 place-items-center overflow-hidden rounded-lg ring-1 ring-electric-2/50 shadow-[0_0_24px_-4px_rgba(52,50,199,.9)]">
+            <span className="font-display text-[20px] text-white">O</span>
+            {/* Logo Olinvest : déposer le fichier dans public/logo.png pour l'afficher */}
+            {logo && <img src={logo} alt="Olinvest" className="absolute inset-0 h-full w-full bg-[#0a0d2e] object-contain p-1" />}
+          </div>
           <div>
-            <p className="text-sm font-bold tracking-tight">TradeEra</p>
-            <p className="-mt-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-gold">Terminal</p>
+            <p className="font-display text-[22px] leading-none text-white">Olin</p>
+            <p className="-mt-0.5 mt-0.5 text-[10px] font-semibold uppercase tracking-[0.28em] text-accent">Terminal</p>
           </div>
         </div>
         <nav className="flex-1 space-y-0.5 p-3">
@@ -76,9 +91,9 @@ export default function Shell({ children }: { children: ReactNode }) {
               <Link key={n.href} href={n.href} onClick={() => setOpen(false)}
                 className={clsx(
                   "group flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors",
-                  active ? "bg-gold/10 text-fg ring-1 ring-inset ring-gold/20" : "text-dim hover:bg-panel-2 hover:text-fg",
+                  active ? "bg-electric/25 text-white ring-1 ring-inset ring-electric-2/60 shadow-[0_0_18px_-8px_rgba(52,50,199,1)]" : "text-dim hover:bg-panel-2 hover:text-fg",
                 )}>
-                <svg viewBox="0 0 24 24" className={clsx("h-4 w-4 shrink-0", active ? "text-gold" : "text-mute group-hover:text-dim")} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <svg viewBox="0 0 24 24" className={clsx("h-4 w-4 shrink-0", active ? "text-accent" : "text-mute group-hover:text-dim")} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <path d={n.icon} />
                 </svg>
                 {n.label}
@@ -87,7 +102,7 @@ export default function Shell({ children }: { children: ReactNode }) {
           })}
         </nav>
         <div className="border-t border-line p-4 text-[10.5px] leading-relaxed text-mute">
-          Données : CFTC, FRED, Yahoo Finance, Binance, ForexFactory, Truth Social, Google News.
+          Données : CFTC, FRED, CBOE, Yahoo Finance, Binance, ForexFactory, Truth Social, Google News.
           <br />Informations à titre indicatif, pas un conseil en investissement.
         </div>
       </aside>
@@ -99,12 +114,18 @@ export default function Shell({ children }: { children: ReactNode }) {
             <button className="rounded-md p-1.5 text-dim hover:bg-panel-2 lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
             </button>
-            <h1 className="text-[15px] font-semibold tracking-tight">{current?.label}</h1>
+            <h1 className="font-display text-[24px] leading-none text-white">{current?.label}</h1>
+            <button onClick={() => window.dispatchEvent(new Event("open-palette"))}
+              className="ml-4 hidden items-center gap-2 rounded-lg border border-line bg-panel-2/70 px-3 py-1.5 text-[12px] text-mute transition hover:border-line-2 hover:text-dim md:flex">
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+              Rechercher<span className="ml-6 flex gap-0.5"><kbd>⌘</kbd><kbd>K</kbd></span>
+            </button>
             <div className="ml-auto"><Sessions /></div>
           </div>
           <TickerTape />
         </header>
         <main className="flex-1 p-4 lg:p-6">{children}</main>
+        <CommandPalette nav={NAV} />
       </div>
     </div>
   );

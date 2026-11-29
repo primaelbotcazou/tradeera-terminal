@@ -37,6 +37,14 @@ export default function Home() {
   const btc = useBinanceTrade("btcusdt");
   const [asset, setAsset] = useState("XAUUSD");
   const [iv, setIv] = useState<IV>("15m");
+  // Sélection d'un actif depuis la palette de recherche (?a=ID)
+  useEffect(() => {
+    const a = new URLSearchParams(window.location.search).get("a");
+    if (a && BY_ID[a]) setAsset(a);
+    const on = (e: Event) => { const id = (e as CustomEvent<string>).detail; if (BY_ID[id]) setAsset(id); };
+    window.addEventListener("select-asset", on);
+    return () => window.removeEventListener("select-asset", on);
+  }, []);
   const ins = BY_ID[asset];
   const { data: px, error: pxErr } = useApi<{ candles: Candle[] }>(`/api/candles?id=${asset}&interval=${iv}&range=${RANGE[iv]}`, iv === "1d" ? 60 : 15);
   const live = useBinanceTrade(ins.binance);
@@ -67,7 +75,7 @@ export default function Home() {
           )}
         </Panel>
         <div className="space-y-4">
-          <Panel title="Publications à fort impact" subtitle="Prochaines annonces" right={<Link href="/calendar" className="text-[11px] text-gold hover:underline">Calendrier →</Link>} bodyClass="p-0">
+          <Panel title="Publications à fort impact" subtitle="Prochaines annonces" right={<Link href="/calendar" className="text-[11px] text-accent hover:underline">Calendrier →</Link>} bodyClass="p-0">
             <ul className="divide-y divide-line/60">
               {cal ? events.length ? events.map((e) => (
                 <li key={e.id} className="flex items-center gap-3 px-4 py-2.5">
@@ -78,7 +86,7 @@ export default function Home() {
               )) : <li className="px-4 py-6 text-center text-xs text-mute">Aucune annonce majeure à venir.</li> : <li className="p-4"><Skeleton className="h-40" /></li>}
             </ul>
           </Panel>
-          <Panel title="Force des devises" subtitle="Aujourd'hui" right={<Link href="/heatmap" className="text-[11px] text-gold hover:underline">Heatmap →</Link>}>
+          <Panel title="Force des devises" subtitle="Aujourd'hui" right={<Link href="/heatmap" className="text-[11px] text-accent hover:underline">Heatmap →</Link>}>
             <div className="space-y-1.5">
               {(heat?.strength.d1 || []).map((s) => {
                 const max = Math.max(0.01, ...(heat?.strength.d1 || []).map((x) => Math.abs(x.value)));
@@ -99,11 +107,11 @@ export default function Home() {
       </div>
 
       <div className="grid gap-4 xl:grid-cols-3">
-        <Panel title="Trump Monitor" subtitle="Éléments les plus impactants (48 h)" right={<Link href="/trump" className="text-[11px] text-gold hover:underline">Ouvrir →</Link>} bodyClass="p-0">
+        <Panel title="Trump Monitor" subtitle="Éléments les plus impactants (48 h)" right={<Link href="/trump" className="text-[11px] text-accent hover:underline">Ouvrir →</Link>} bodyClass="p-0">
           {trump ? topTrump.map((i) => <TrumpCard key={i.id} it={i} compact />) : <div className="p-4"><Skeleton className="h-60" /></div>}
           {trump && !topTrump.length && <p className="p-6 text-center text-xs text-mute">Rien de notable sur 48 h.</p>}
         </Panel>
-        <Panel title="Positionnement extrême (COT)" subtitle="Marchés les plus éloignés de la neutralité" right={<Link href="/cot" className="text-[11px] text-gold hover:underline">COT →</Link>}>
+        <Panel title="Positionnement extrême (COT)" subtitle="Marchés les plus éloignés de la neutralité" right={<Link href="/cot" className="text-[11px] text-accent hover:underline">COT →</Link>}>
           <div className="space-y-2.5">
             {cotExtremes.map((c) => (
               <div key={c.market.id} className="flex items-center gap-3 text-[12px]">
@@ -117,7 +125,7 @@ export default function Home() {
             {!cot && <Skeleton className="h-48" />}
           </div>
         </Panel>
-        <Panel title="Marchés du jour" subtitle="Variation sur 1 jour" right={<Link href="/heatmap" className="text-[11px] text-gold hover:underline">Tout voir →</Link>}>
+        <Panel title="Marchés du jour" subtitle="Variation sur 1 jour" right={<Link href="/heatmap" className="text-[11px] text-accent hover:underline">Tout voir →</Link>}>
           <div className="grid grid-cols-3 gap-1.5">
             {(heat?.cells || []).slice(0, 18).map((c) => (
               <div key={c.id} className="rounded-lg px-2 py-2" style={{ background: heatColor(c.d1, 2) }}>

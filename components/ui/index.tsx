@@ -10,7 +10,7 @@ export function Panel({ title, subtitle, right, children, className, bodyClass }
       {(title || right) && (
         <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0">
-            <h2 className="truncate text-[13px] font-semibold tracking-wide text-fg">{title}</h2>
+            <h2 className="font-display truncate text-[17px] leading-tight text-fg">{title}</h2>
             {subtitle && <p className="mt-0.5 truncate text-[11px] text-mute">{subtitle}</p>}
           </div>
           {right && <div className="flex shrink-0 items-center gap-2">{right}</div>}
@@ -33,7 +33,7 @@ export function Segmented<T extends string>({ value, options, onChange, size = "
           className={clsx(
             "rounded-md font-medium transition-colors",
             size === "sm" ? "px-2.5 py-1 text-xs" : "px-2 py-0.5 text-[11px]",
-            value === o.value ? "bg-panel-3 text-fg shadow-[inset_0_0_0_1px_var(--color-line-2)]" : "text-dim hover:text-fg",
+            value === o.value ? "bg-electric text-white shadow-[0_0_14px_-4px_rgba(52,50,199,.9)]" : "text-dim hover:text-fg",
           )}
         >
           {o.label}

@@ -8,7 +8,7 @@ export default function AssetPicker({ value, onChange, ids }: { value: string; o
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-medium text-fg outline-none focus:border-gold/50"
+      className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-medium text-fg outline-none focus:border-accent/60"
     >
       {groups.map((g) => (
         <optgroup key={g} label={CLASS_LABEL[g]}>

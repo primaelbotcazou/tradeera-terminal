@@ -6,7 +6,7 @@ export const fmtPct = (v: number | null | undefined, d = 2) =>
 
 export const fmtCompact = (v: number) => {
   const a = Math.abs(v);
-  const s = a >= 1e6 ? `${(a / 1e6).toLocaleString("fr-FR", { maximumFractionDigits: 2 })}M` : a >= 1e3 ? `${(a / 1e3).toLocaleString("fr-FR", { maximumFractionDigits: 1 })}k` : `${Math.round(a)}`;
+  const s = a >= 1e9 ? `${(a / 1e9).toLocaleString("fr-FR", { maximumFractionDigits: 2 })}Md` : a >= 1e6 ? `${(a / 1e6).toLocaleString("fr-FR", { maximumFractionDigits: 2 })}M` : a >= 1e3 ? `${(a / 1e3).toLocaleString("fr-FR", { maximumFractionDigits: 1 })}k` : `${Math.round(a)}`;
   return `${v < 0 ? "−" : ""}${s}`;
 };
 

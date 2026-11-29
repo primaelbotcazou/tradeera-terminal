@@ -133,10 +133,10 @@ export default function CotPage() {
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.market.id} onClick={() => setSel(r.market.id)}
-                      className={clsx("cursor-pointer border-b border-line/60 transition-colors hover:bg-panel-2", sel === r.market.id && "bg-gold/[0.06]")}>
+                      className={clsx("cursor-pointer border-b border-line/60 transition-colors hover:bg-panel-2", sel === r.market.id && "bg-accent/[0.07]")}>
                       <td className="px-4 py-2.5">
                         <div className="flex items-center gap-2">
-                          {sel === r.market.id && <span className="h-4 w-0.5 rounded bg-gold" />}
+                          {sel === r.market.id && <span className="h-4 w-0.5 rounded bg-accent" />}
                           <div><p className="font-medium text-fg">{r.market.name}</p><p className="text-[10px] text-mute">{r.market.group}</p></div>
                         </div>
                       </td>

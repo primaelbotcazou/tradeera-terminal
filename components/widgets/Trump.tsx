@@ -25,7 +25,7 @@ export function ScoreRing({ score }: { score: number }) {
 
 export function TrumpCard({ it, active, onClick, compact }: { it: TrumpItem; active?: boolean; onClick?: () => void; compact?: boolean }) {
   return (
-    <article onClick={onClick} className={clsx("group cursor-pointer border-b border-line/60 px-4 py-3 transition-colors hover:bg-panel-2", active && "bg-gold/[0.06]")}>
+    <article onClick={onClick} className={clsx("group cursor-pointer border-b border-line/60 px-4 py-3 transition-colors hover:bg-panel-2", active && "bg-accent/[0.07]")}>
       <div className="flex gap-3">
         <ScoreRing score={it.score} />
         <div className="min-w-0 flex-1">

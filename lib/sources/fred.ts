@@ -45,6 +45,12 @@ async function fromApi(series: string, key: string): Promise<Obs[]> {
     .map((o) => ({ date: o.date, value: Number(o.value), released: o.realtime_start }));
 }
 
+async function fromApiLatest(series: string, key: string): Promise<Obs[]> {
+  const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${series}&api_key=${key}&file_type=json&observation_start=${START}`;
+  const data = await fetchJson<{ observations: { date: string; value: string }[] }>(url, 3600 * 6);
+  return data.observations.filter((o) => o.value !== ".").map((o) => ({ date: o.date, value: Number(o.value) }));
+}
+
 async function fromCsv(series: string): Promise<Obs[]> {
   const csv = await fetchText(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${series}&cosd=${START}`, 3600 * 6);
   return csv
@@ -158,12 +164,19 @@ export async function getMacro(): Promise<{ releases: MacroRelease[]; exact: boo
     const results = await Promise.allSettled(
       MACRO_SPECS.map(async (s) => {
         const exact = Boolean(key) && s.kind !== "FED";
-        const obs = exact ? await fromApi(s.series, key!).catch(() => fromCsv(s.series)) : await fromCsv(s.series);
+        const obs = key
+          ? s.kind === "FED"
+            ? await fromApiLatest(s.series, key).catch(() => fromCsv(s.series))
+            : await fromApi(s.series, key).catch(() => fromCsv(s.series))
+          : await fromCsv(s.series);
         return buildReleases(s, obs, exact && obs.some((o) => o.released));
       }),
     );
     const releases = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-    if (!releases.length) throw (results[0] as PromiseRejectedResult).reason;
+    if (!releases.length) {
+      const reason = (results[0] as PromiseRejectedResult).reason as Error;
+      throw new Error(key ? reason.message : `${reason.message}. Ajoutez une clé gratuite FRED_API_KEY dans Vercel pour utiliser l'API officielle.`);
+    }
     releases.sort((a, b) => a.date.localeCompare(b.date));
     return { releases, exact: Boolean(key), score: macroScore(releases) };
   });
