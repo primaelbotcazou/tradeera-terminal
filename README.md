@@ -1,0 +1,54 @@
+# TradeEra Terminal
+
+Terminal macro et positionnement pour TradeEra / Olinvest : thème sombre, données en direct, graphiques TradingView Lightweight Charts.
+
+## Modules
+
+| Page | Module | Données |
+|---|---|---|
+| `/` | Vue d'ensemble : cotations, graphique live, annonces, Trump, COT, force des devises | toutes |
+| `/cot` | **COT Positioning** : net spéculatifs / commerciaux / petits porteurs, COT Index 3 ans et 26 semaines, open interest, prix superposé, 26 marchés | CFTC (API publique, hebdo) |
+| `/macro` | **Macro Pulse** : bougies + publications US annotées (CPI, NFP, chômage, Core PCE, PIB, Fed), réaction du marché, Macro Score USD | FRED / ALFRED + Yahoo Finance |
+| `/trump` | **Trump Monitor** : posts Truth Social + actus, score d'impact, thèmes, actifs touchés, marqueurs sur le graphique, réaction à +1h/+4h/+24h, agenda | trumpstruth.org (RSS), Google News, Factba.se |
+| `/calendar` | Calendrier éco (semaine en cours + suivante), filtres, compte à rebours | ForexFactory (flux public) |
+| `/heatmap` | Heatmap multi-actifs (1J/1S/1M/3M/YTD), force relative des devises, matrice | Yahoo Finance |
+| `/seasonality` | Trajectoire saisonnière vs année en cours, rendements mensuels, % positifs, perf annuelle | Yahoo Finance (historique max) |
+
+Temps réel : crypto via websocket Binance (navigateur), autres actifs rafraîchis toutes les 10 à 30 s.
+
+## Lancer en local
+
+```bash
+npm install
+npm run dev     # http://localhost:3000
+```
+
+## Déployer sur Vercel
+
+1. Importer le dépôt sur vercel.com (framework détecté automatiquement : Next.js).
+2. Variables d'environnement (toutes optionnelles) : voir `.env.example`.
+   - `FRED_API_KEY` : clé gratuite (https://fredaccount.stlouisfed.org/apikeys) pour les dates de publication exactes.
+   - `NEXT_PUBLIC_BASE_PATH=/terminal` pour servir le terminal sous un sous-chemin.
+
+## Intégration au site Olinvest
+
+- **Sous-domaine** (le plus simple) : déployer ce projet sur Vercel puis pointer `terminal.olinvest...` dessus (CNAME).
+- **Sous-chemin** `/terminal` : définir `NEXT_PUBLIC_BASE_PATH=/terminal` et ajouter une rewrite dans le site principal.
+- **Fusion** dans le site Next.js existant : copier `app/*`, `components/`, `lib/` (aucune dépendance à une base de données).
+
+## Sources et coûts
+
+Toutes les sources utilisées sont gratuites et sans clé. Limites à connaître avant une mise en production commerciale :
+- Yahoo Finance : API non officielle, usage commercial non garanti. Alternative payante pour la prod : Twelve Data, Polygon, Finnhub (à partir d'environ 30 €/mois).
+- ForexFactory : flux public, actualisé plusieurs fois par heure, sans valeurs "actual" historiques. Alternative : Trading Economics / FMP (payant).
+- Truth Social : via l'archive publique trumpstruth.org. Alternative : API officielle non disponible, ou service type Apify.
+- CFTC, FRED, Binance : sources officielles gratuites.
+
+## Architecture
+
+```
+app/            pages (client) + routes API (serveur, cache mémoire + CDN)
+lib/sources/    connecteurs : cftc, fred, yahoo, calendar, trump, rss
+lib/analytics   heatmap, force des devises, saisonnalité
+components/     UI (panels, jauges, sparklines), graphiques (Lightweight Charts, ECharts)
+```

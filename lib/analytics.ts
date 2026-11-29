@@ -1,0 +1,120 @@
+import { cached } from "./http";
+import { INSTRUMENTS, BY_ID, type Instrument } from "./instruments";
+import { getSeries, type Candle } from "./sources/yahoo";
+
+export interface HeatCell { id: string; name: string; cls: Instrument["cls"]; price: number; d1: number; w1: number; m1: number; m3: number; ytd: number; spark: number[] }
+
+const pct = (a: number, b: number | undefined) => (b ? ((a - b) / b) * 100 : 0);
+
+export async function getHeatmap(): Promise<HeatCell[]> {
+  return cached("heatmap", 60, async () => {
+    const res = await Promise.allSettled(
+      INSTRUMENTS.map(async (ins) => {
+        const s = await getSeries(ins.yahoo, "1d", "1y");
+        const c = s.candles;
+        const last = c.at(-1)!.close;
+        const year = new Date().getUTCFullYear();
+        const ytdBase = c.filter((k) => new Date(k.time * 1000).getUTCFullYear() < year).at(-1)?.close;
+        return {
+          id: ins.id, name: ins.name, cls: ins.cls, price: last,
+          d1: pct(last, c.at(-2)?.close), w1: pct(last, c.at(-6)?.close), m1: pct(last, c.at(-22)?.close),
+          m3: pct(last, c.at(-64)?.close), ytd: pct(last, ytdBase), spark: c.slice(-30).map((k) => k.close),
+        } satisfies HeatCell;
+      }),
+    );
+    return res.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  });
+}
+
+// Force relative des devises à partir des paires majeures contre USD
+export function currencyStrength(cells: HeatCell[], key: "d1" | "w1" | "m1") {
+  const vsUsd: Record<string, number> = {};
+  const get = (id: string) => cells.find((c) => c.id === id)?.[key];
+  const direct: [string, string][] = [["EUR", "EURUSD"], ["GBP", "GBPUSD"], ["AUD", "AUDUSD"], ["NZD", "NZDUSD"]];
+  const inverse: [string, string][] = [["JPY", "USDJPY"], ["CHF", "USDCHF"], ["CAD", "USDCAD"]];
+  for (const [c, id] of direct) { const v = get(id); if (v != null) vsUsd[c] = v; }
+  for (const [c, id] of inverse) { const v = get(id); if (v != null) vsUsd[c] = -v; }
+  const vals = Object.values(vsUsd);
+  const usd = vals.length ? -vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+  // On recentre : chaque devise = sa perf vs USD + la force de l'USD
+  const out = Object.entries(vsUsd).map(([c, v]) => ({ ccy: c, value: v + usd }));
+  out.push({ ccy: "USD", value: usd });
+  return out.sort((a, b) => b.value - a.value);
+}
+
+export interface Seasonality {
+  id: string;
+  name: string;
+  years: number[];
+  monthly: { month: number; avg: number; median: number; winRate: number; best: number; worst: number }[];
+  path: { day: number; avg: number }[]; // trajectoire moyenne cumulée (en %) selon le jour de l'année
+  current: { day: number; value: number }[]; // trajectoire de l'année en cours
+  yearly: { year: number; ret: number }[];
+}
+
+const dayOfYear = (t: number) => {
+  const d = new Date(t * 1000);
+  return Math.floor((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5) + 1;
+};
+
+export async function getSeasonality(id: string, nYears = 15): Promise<Seasonality> {
+  const ins = BY_ID[id];
+  if (!ins) throw new Error(`Instrument inconnu : ${id}`);
+  return cached(`season:${id}:${nYears}`, 3600 * 6, async () => {
+    const s = await getSeries(ins.yahoo, "1d", "max");
+    const thisYear = new Date().getUTCFullYear();
+    const byYear = new Map<number, Candle[]>();
+    for (const c of s.candles) {
+      const y = new Date(c.time * 1000).getUTCFullYear();
+      if (y < thisYear - nYears) continue;
+      (byYear.get(y) || byYear.set(y, []).get(y)!).push(c);
+    }
+    const years = [...byYear.keys()].filter((y) => y < thisYear).sort();
+    // Rendements mensuels
+    const monthRets: number[][] = Array.from({ length: 12 }, () => []);
+    const yearly: { year: number; ret: number }[] = [];
+    let prevClose: number | undefined;
+    for (const y of [...years, thisYear]) {
+      const cs = byYear.get(y) || [];
+      if (!cs.length) continue;
+      const startClose = prevClose ?? cs[0].open;
+      for (let m = 0; m < 12; m++) {
+        const inMonth = cs.filter((c) => new Date(c.time * 1000).getUTCMonth() === m);
+        if (!inMonth.length) continue;
+        const before = cs.filter((c) => new Date(c.time * 1000).getUTCMonth() < m).at(-1)?.close ?? startClose;
+        if (y !== thisYear || m < new Date().getUTCMonth()) monthRets[m].push(pct(inMonth.at(-1)!.close, before));
+      }
+      if (y !== thisYear) yearly.push({ year: y, ret: pct(cs.at(-1)!.close, startClose) });
+      prevClose = cs.at(-1)!.close;
+    }
+    const monthly = monthRets.map((r, month) => {
+      const sorted = [...r].sort((a, b) => a - b);
+      return {
+        month,
+        avg: r.length ? r.reduce((a, b) => a + b, 0) / r.length : 0,
+        median: sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0,
+        winRate: r.length ? (r.filter((x) => x > 0).length / r.length) * 100 : 0,
+        best: sorted.at(-1) ?? 0,
+        worst: sorted[0] ?? 0,
+      };
+    });
+    // Trajectoire saisonnière moyenne
+    const sums = new Array(367).fill(0), counts = new Array(367).fill(0);
+    for (const y of years) {
+      const cs = byYear.get(y)!;
+      const base = cs[0].open;
+      let last = 0, lastDay = 0;
+      for (const c of cs) {
+        const d = dayOfYear(c.time);
+        const v = pct(c.close, base);
+        for (let k = lastDay + 1; k < d; k++) { sums[k] += last; counts[k]++; } // jours fériés/week-end : on prolonge
+        sums[d] += v; counts[d]++; last = v; lastDay = d;
+      }
+    }
+    const path = [];
+    for (let d = 1; d <= 366; d++) if (counts[d]) path.push({ day: d, avg: sums[d] / counts[d] });
+    const cur = byYear.get(thisYear) || [];
+    const current = cur.map((c) => ({ day: dayOfYear(c.time), value: pct(c.close, cur[0].open) }));
+    return { id, name: ins.name, years, monthly, path, current, yearly };
+  });
+}

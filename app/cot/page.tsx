@@ -1,0 +1,264 @@
+"use client";
+import { useMemo, useState, useEffect } from "react";
+import clsx from "clsx";
+import { useApi } from "@/lib/useApi";
+import { Panel, Segmented, Badge, Skeleton, ErrorState, Gauge, Sparkline, Bar } from "@/components/ui";
+import EChart, { AXIS, TOOLTIP } from "@/components/charts/EChart";
+import { useMounted } from "@/lib/useMounted";
+import { fmtCompact, fmtSigned, fmtNum, tone, countdown } from "@/lib/format";
+
+interface CotPoint { date: string; oi: number; specLong: number; specShort: number; specNet: number; commLong: number; commShort: number; commNet: number; smallLong: number; smallShort: number; smallNet: number }
+interface Summary {
+  market: { code: string; id: string; name: string; group: string };
+  latest: CotPoint; weekChange: number; cotIndex: number; cotIndex26: number; commIndex: number; longPct: number; signal: string;
+}
+type Row = Summary & { spark: number[] };
+type Detail = Summary & { history: CotPoint[] };
+
+// Instrument de prix associé (inverse = la paire cotée est USD/XXX, donc mouvement opposé à la devise)
+const PRICE_MAP: Record<string, { id: string; inverse?: boolean }> = {
+  EUR: { id: "EURUSD" }, GBP: { id: "GBPUSD" }, JPY: { id: "USDJPY", inverse: true }, CHF: { id: "USDCHF", inverse: true },
+  CAD: { id: "USDCAD", inverse: true }, AUD: { id: "AUDUSD" }, NZD: { id: "NZDUSD" }, DXY: { id: "DXY" }, GOLD: { id: "XAUUSD" },
+  SILVER: { id: "XAGUSD" }, COPPER: { id: "COPPER" }, WTI: { id: "WTI" }, NATGAS: { id: "NATGAS" }, ES: { id: "SPX" }, NQ: { id: "NDX" },
+  YM: { id: "DJI" }, VIX: { id: "VIX" }, BTC: { id: "BTCUSD" }, ZN: { id: "US10Y", inverse: true }, ZB: { id: "US10Y", inverse: true },
+};
+
+const GROUPS = ["Tous", "Devises", "Métaux", "Énergie", "Indices", "Taux", "Crypto", "Agricoles"] as const;
+
+function signalTone(s: string) {
+  return s.startsWith("Extrême long") || s === "Haussier" ? "up" : s.startsWith("Extrême short") || s === "Baissier" ? "down" : "neutral";
+}
+
+function nextCotRelease() {
+  // Vendredi 15h30 heure de New York
+  const now = new Date();
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(now.getTime() + i * 864e5);
+    const ny = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short" }).format(d);
+    if (ny !== "Fri") continue;
+    const ymd = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(d);
+    // 15h30 NY = 20h30 UTC (heure d'hiver) ou 19h30 UTC (heure d'été)
+    const probe = new Date(`${ymd}T12:00:00Z`);
+    const nyHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false }).format(probe));
+    const offset = 12 - nyHour;
+    const t = new Date(`${ymd}T${String(15 + offset).padStart(2, "0")}:30:00Z`);
+    if (t > now) return t.toISOString();
+  }
+  return null;
+}
+
+export default function CotPage() {
+  const { data, error, isLoading } = useApi<Row[]>("/api/cot", 1800);
+  const [group, setGroup] = useState<(typeof GROUPS)[number]>("Tous");
+  const [sel, setSel] = useState("GOLD");
+  const [sort, setSort] = useState<"default" | "index" | "change">("default");
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
+
+  const rows = useMemo(() => {
+    let r = (data || []).filter((x) => group === "Tous" || x.market.group === group);
+    if (sort === "index") r = [...r].sort((a, b) => b.cotIndex - a.cotIndex);
+    if (sort === "change") r = [...r].sort((a, b) => Math.abs(b.weekChange / (b.latest.oi || 1)) - Math.abs(a.weekChange / (a.latest.oi || 1)));
+    return r;
+  }, [data, group, sort]);
+
+  const extremes = useMemo(() => {
+    const d = data || [];
+    return {
+      long: [...d].sort((a, b) => b.cotIndex - a.cotIndex).slice(0, 3),
+      short: [...d].sort((a, b) => a.cotIndex - b.cotIndex).slice(0, 3),
+    };
+  }, [data]);
+
+  const mounted = useMounted();
+  const next = mounted ? nextCotRelease() : null;
+  const reportDate = data?.[0]?.latest.date;
+
+  return (
+    <div className="space-y-4 fade-in">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <Panel title="Dernier rapport CFTC" subtitle="Positions arrêtées au mardi">
+          <p className="num text-2xl font-bold">{reportDate ? new Date(reportDate).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : "—"}</p>
+          <p className="mt-1 text-xs text-mute">Prochain rapport <span className="num text-gold">{next ? countdown(next) : "—"}</span> (vendredi 15h30 New York)</p>
+        </Panel>
+        <Panel title="Spéculateurs les plus longs" subtitle="COT Index 3 ans le plus élevé">
+          <div className="space-y-2">{extremes.long.map((r) => (
+            <button key={r.market.id} onClick={() => setSel(r.market.id)} className="flex w-full items-center gap-3 text-left">
+              <span className="w-28 truncate text-xs">{r.market.name}</span><Bar value={r.cotIndex} tone="up" /><span className="num w-8 text-right text-xs text-up">{Math.round(r.cotIndex)}</span>
+            </button>))}
+          </div>
+        </Panel>
+        <Panel title="Spéculateurs les plus courts" subtitle="COT Index 3 ans le plus bas">
+          <div className="space-y-2">{extremes.short.map((r) => (
+            <button key={r.market.id} onClick={() => setSel(r.market.id)} className="flex w-full items-center gap-3 text-left">
+              <span className="w-28 truncate text-xs">{r.market.name}</span><Bar value={100 - r.cotIndex} tone="down" /><span className="num w-8 text-right text-xs text-down">{Math.round(r.cotIndex)}</span>
+            </button>))}
+          </div>
+        </Panel>
+        <Panel title="Lecture" subtitle="Comment interpréter">
+          <p className="text-[11.5px] leading-relaxed text-dim">
+            Le <span className="text-fg">COT Index</span> situe le net des spéculateurs (fonds) dans sa fourchette des 3 dernières années : au-dessus de 90, positionnement extrême long (risque de retournement), sous 10, extrême short. Les <span className="text-fg">commerciaux</span> (couverture) jouent souvent à contre-courant.
+          </p>
+        </Panel>
+      </div>
+
+      <div className="grid gap-4 2xl:grid-cols-[1.15fr_1fr]">
+        <Panel
+          title="Positionnement des marchés"
+          subtitle="Non-commerciaux (spéculateurs) · contrats futures"
+          bodyClass="p-0"
+          right={<Segmented value={sort} onChange={setSort} size="xs" options={[{ value: "default", label: "Par classe" }, { value: "index", label: "COT Index" }, { value: "change", label: "Variation" }]} />}
+        >
+          <div className="flex gap-1 overflow-x-auto border-b border-line px-3 py-2">
+            {GROUPS.map((g) => (
+              <button key={g} onClick={() => setGroup(g)} className={clsx("whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-medium", g === group ? "bg-panel-3 text-fg" : "text-mute hover:text-fg")}>{g}</button>
+            ))}
+          </div>
+          {error ? <div className="p-4"><ErrorState error={error} /></div> : isLoading && !data ? (
+            <div className="space-y-2 p-4">{Array.from({ length: 10 }).map((_, i) => <Skeleton key={i} className="h-8" />)}</div>
+          ) : (
+            <div className="max-h-[640px] overflow-auto">
+              <table className="w-full text-[12px]">
+                <thead className="sticky top-0 z-10 bg-panel text-[10.5px] uppercase tracking-wider text-mute">
+                  <tr className="border-b border-line">
+                    <th className="px-4 py-2 text-left font-semibold">Marché</th>
+                    <th className="px-2 py-2 text-right font-semibold">Net spéc.</th>
+                    <th className="px-2 py-2 text-right font-semibold">Var. hebdo</th>
+                    <th className="px-2 py-2 text-right font-semibold">% Long</th>
+                    <th className="w-36 px-2 py-2 text-left font-semibold">COT Index</th>
+                    <th className="px-2 py-2 text-left font-semibold">Signal</th>
+                    <th className="px-4 py-2 text-right font-semibold">52 sem.</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.market.id} onClick={() => setSel(r.market.id)}
+                      className={clsx("cursor-pointer border-b border-line/60 transition-colors hover:bg-panel-2", sel === r.market.id && "bg-gold/[0.06]")}>
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          {sel === r.market.id && <span className="h-4 w-0.5 rounded bg-gold" />}
+                          <div><p className="font-medium text-fg">{r.market.name}</p><p className="text-[10px] text-mute">{r.market.group}</p></div>
+                        </div>
+                      </td>
+                      <td className={clsx("num px-2 text-right", tone(r.latest.specNet))}>{fmtSigned(r.latest.specNet)}</td>
+                      <td className={clsx("num px-2 text-right", tone(r.weekChange))}>{fmtSigned(r.weekChange)}</td>
+                      <td className="num px-2 text-right text-dim">{fmtNum(r.longPct, 0)}%</td>
+                      <td className="px-2">
+                        <div className="flex items-center gap-2">
+                          <div className="relative h-1.5 flex-1 rounded-full bg-gradient-to-r from-down/40 via-panel-3 to-up/40">
+                            <span className="absolute top-1/2 h-3 w-1 -translate-y-1/2 rounded-sm bg-fg shadow" style={{ left: `calc(${r.cotIndex}% - 2px)` }} />
+                          </div>
+                          <span className="num w-7 text-right text-[11px]">{Math.round(r.cotIndex)}</span>
+                        </div>
+                      </td>
+                      <td className="px-2"><Badge tone={signalTone(r.signal)}>{r.signal}</Badge></td>
+                      <td className="px-4 py-1 text-right"><Sparkline data={r.spark} width={80} height={22} color={r.latest.specNet >= 0 ? "var(--color-up)" : "var(--color-down)"} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+        <CotDetail id={sel} />
+      </div>
+    </div>
+  );
+}
+
+function CotDetail({ id }: { id: string }) {
+  const { data, error } = useApi<Detail>(`/api/cot?id=${id}`, 1800);
+  const px = PRICE_MAP[id];
+  const { data: price } = useApi<{ candles: { time: number; close: number }[] }>(px ? `/api/candles?id=${px.id}&interval=1wk&range=5y` : null, 3600);
+  const [range, setRange] = useState<"52" | "104" | "all">("104");
+
+  const hist = useMemo(() => {
+    const h = data?.history || [];
+    return range === "all" ? h : h.slice(-Number(range));
+  }, [data, range]);
+
+  const option = useMemo(() => {
+    const dates = hist.map((h) => h.date);
+    // Prix hebdo aligné sur les dates COT (dernière clôture connue à la date du rapport)
+    const pc = price?.candles || [];
+    const priceSeries = dates.map((d) => {
+      const t = new Date(d).getTime() / 1000 + 86400;
+      let v: number | null = null;
+      for (const c of pc) { if (c.time <= t) v = c.close; else break; }
+      return v;
+    });
+    return {
+      tooltip: { ...TOOLTIP, valueFormatter: (v: number) => (v == null ? "—" : Math.abs(v) > 1000 ? fmtCompact(v) : fmtNum(v, 2)) },
+      legend: { top: 0, textStyle: { color: "#8a96a8", fontSize: 11 }, itemWidth: 14, itemHeight: 3, icon: "rect" },
+      grid: [{ left: 56, right: 56, top: 34, height: "52%" }, { left: 56, right: 56, top: "72%", height: "18%" }],
+      xAxis: [
+        { type: "category", data: dates, ...AXIS, axisLabel: { show: false } },
+        { type: "category", data: dates, gridIndex: 1, ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: string) => v.slice(2, 7) } },
+      ],
+      yAxis: [
+        { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(v) } },
+        { type: "value", ...AXIS, splitLine: { show: false }, scale: true, inverse: px?.inverse },
+        { type: "value", gridIndex: 1, ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(v) } },
+      ],
+      dataZoom: [{ type: "inside", xAxisIndex: [0, 1] }],
+      series: [
+        { name: "Spéculateurs", type: "line", data: hist.map((h) => h.specNet), smooth: 0.2, showSymbol: false, lineStyle: { width: 2, color: "#e8b64c" }, itemStyle: { color: "#e8b64c" },
+          areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(232,182,76,.22)" }, { offset: 1, color: "rgba(232,182,76,0)" }] } },
+          markLine: { silent: true, symbol: "none", data: [{ yAxis: 0 }], lineStyle: { color: "#2a3445", type: "solid" }, label: { show: false } } },
+        { name: "Commerciaux", type: "line", data: hist.map((h) => h.commNet), smooth: 0.2, showSymbol: false, lineStyle: { width: 1.6, color: "#4c8dff" }, itemStyle: { color: "#4c8dff" } },
+        { name: "Petits porteurs", type: "line", data: hist.map((h) => h.smallNet), smooth: 0.2, showSymbol: false, lineStyle: { width: 1.2, color: "#9b7bff", type: "dashed" }, itemStyle: { color: "#9b7bff" } },
+        ...(px ? [{ name: `Prix ${px.id}${px.inverse ? " (inversé)" : ""}`, type: "line", yAxisIndex: 1, data: priceSeries, showSymbol: false, lineStyle: { width: 1.2, color: "#cfd6e0", opacity: 0.55 }, itemStyle: { color: "#cfd6e0" } }] : []),
+        { name: "Open interest", type: "bar", xAxisIndex: 1, yAxisIndex: 2, data: hist.map((h) => h.oi), itemStyle: { color: "rgba(138,150,168,.35)" }, barWidth: "60%" },
+      ],
+    };
+  }, [hist, price, px]);
+
+  const lsOption = useMemo(() => {
+    const h = (data?.history || []).slice(-26);
+    return {
+      tooltip: { ...TOOLTIP, valueFormatter: (v: number) => fmtCompact(Math.abs(v)) },
+      grid: { left: 50, right: 12, top: 10, bottom: 24 },
+      xAxis: { type: "category", data: h.map((x) => x.date.slice(5)), ...AXIS },
+      yAxis: { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(v) } },
+      series: [
+        { name: "Longs", type: "bar", stack: "s", data: h.map((x) => x.specLong), itemStyle: { color: "rgba(31,207,138,.75)", borderRadius: [3, 3, 0, 0] } },
+        { name: "Shorts", type: "bar", stack: "s", data: h.map((x) => -x.specShort), itemStyle: { color: "rgba(242,71,94,.75)", borderRadius: [0, 0, 3, 3] } },
+      ],
+    };
+  }, [data]);
+
+  if (error) return <Panel title="Détail"><ErrorState error={error} /></Panel>;
+  if (!data) return <Panel title="Détail"><Skeleton className="h-[640px]" /></Panel>;
+  const l = data.latest;
+  return (
+    <div className="space-y-4">
+      <Panel
+        title={<span className="flex items-center gap-2">{data.market.name} <Badge tone={signalTone(data.signal)}>{data.signal}</Badge></span>}
+        subtitle={`Code CFTC ${data.market.code} · rapport du ${new Date(l.date).toLocaleDateString("fr-FR")}`}
+        right={<Segmented value={range} onChange={setRange} size="xs" options={[{ value: "52", label: "1 an" }, { value: "104", label: "2 ans" }, { value: "all", label: "3 ans" }]} />}
+      >
+        <div className="grid grid-cols-3 gap-2 pb-2">
+          <Gauge value={data.cotIndex} min={0} max={100} label="COT Index 3 ans" sub="Spéculateurs" size={130} />
+          <Gauge value={data.cotIndex26} min={0} max={100} label="COT Index 26 sem." sub="Court terme" size={130} />
+          <Gauge value={data.commIndex} min={0} max={100} label="Commerciaux" sub="Index 3 ans" size={130} />
+        </div>
+        <EChart option={option} height={380} />
+      </Panel>
+      <div className="grid gap-4 md:grid-cols-[1fr_1.3fr]">
+        <Panel title="Détail des positions" subtitle="Contrats">
+          <table className="w-full text-[12px]">
+            <thead className="text-[10.5px] uppercase tracking-wider text-mute"><tr><th className="pb-2 text-left">Catégorie</th><th className="pb-2 text-right">Long</th><th className="pb-2 text-right">Short</th><th className="pb-2 text-right">Net</th></tr></thead>
+            <tbody className="num">
+              {[["Spéculateurs", l.specLong, l.specShort, l.specNet], ["Commerciaux", l.commLong, l.commShort, l.commNet], ["Petits porteurs", l.smallLong, l.smallShort, l.smallNet]].map(([n, a, b, c]) => (
+                <tr key={n as string} className="border-t border-line/60"><td className="py-2 font-sans text-dim">{n}</td><td className="text-right">{fmtCompact(a as number)}</td><td className="text-right">{fmtCompact(b as number)}</td><td className={clsx("text-right", tone(c as number))}>{fmtSigned(c as number)}</td></tr>
+              ))}
+              <tr className="border-t border-line/60"><td className="py-2 font-sans text-dim">Open interest</td><td colSpan={3} className="text-right">{fmtCompact(l.oi)}</td></tr>
+              <tr className="border-t border-line/60"><td className="py-2 font-sans text-dim">Variation hebdo (spéc.)</td><td colSpan={3} className={clsx("text-right", tone(data.weekChange))}>{fmtSigned(data.weekChange)}</td></tr>
+            </tbody>
+          </table>
+        </Panel>
+        <Panel title="Longs vs shorts spéculatifs" subtitle="26 dernières semaines"><EChart option={lsOption} height={210} /></Panel>
+      </div>
+    </div>
+  );
+}

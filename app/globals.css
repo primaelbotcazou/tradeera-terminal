@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #05070b;
+  --color-panel: #0a0e14;
+  --color-panel-2: #0f141c;
+  --color-panel-3: #151b25;
+  --color-line: #1a2230;
+  --color-line-2: #243042;
+  --color-fg: #e7ecf3;
+  --color-dim: #8a96a8;
+  --color-mute: #566174;
+  --color-up: #1fcf8a;
+  --color-down: #f2475e;
+  --color-gold: #e8b64c;
+  --color-blue: #4c8dff;
+  --color-violet: #9b7bff;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+html, body { background: var(--color-bg); color: var(--color-fg); }
+body { font-family: var(--font-sans); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--color-line-2); border-radius: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+.panel {
+  background: linear-gradient(180deg, rgba(255,255,255,0.018), rgba(255,255,255,0) 40%), var(--color-panel);
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+}
+.glow-up { box-shadow: 0 0 0 1px rgba(31,207,138,.25), 0 0 24px -8px rgba(31,207,138,.5); }
+.glow-down { box-shadow: 0 0 0 1px rgba(242,71,94,.25), 0 0 24px -8px rgba(242,71,94,.5); }
+
+@keyframes flash-up { 0% { background: rgba(31,207,138,.28); } 100% { background: transparent; } }
+@keyframes flash-down { 0% { background: rgba(242,71,94,.28); } 100% { background: transparent; } }
+.flash-up { animation: flash-up .9s ease-out; }
+.flash-down { animation: flash-down .9s ease-out; }
+
+@keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.marquee { animation: marquee 70s linear infinite; }
+.marquee:hover { animation-play-state: paused; }
+
+@keyframes pulse-dot { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+.live-dot { animation: pulse-dot 1.6s ease-in-out infinite; }
+
+@keyframes shimmer { 100% { transform: translateX(100%); } }
+.skeleton { position: relative; overflow: hidden; background: var(--color-panel-2); border-radius: 8px; }
+.skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.04), transparent); animation: shimmer 1.4s infinite; }
+
+.fade-in { animation: fade .35s ease-out; }
+@keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
