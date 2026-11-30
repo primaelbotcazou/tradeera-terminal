@@ -24,16 +24,19 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
     const [state, setState] = useState<"loading" | "ready" | "error">("loading");
     const [err, setErr] = useState("");
     const [dataErr, setDataErr] = useState<string | null>(null);
+    const [proxyNote, setProxyNote] = useState<string | null>(null);
 
     useEffect(() => {
       const on = (e: Event) => setDataErr((e as CustomEvent<{ id: string }>).detail.id);
+      const px = (e: Event) => setProxyNote((e as CustomEvent<{ label: string }>).detail.label);
       window.addEventListener("olin-data-error", on);
-      return () => window.removeEventListener("olin-data-error", on);
+      window.addEventListener("olin-data-proxy", px);
+      return () => { window.removeEventListener("olin-data-error", on); window.removeEventListener("olin-data-proxy", px); };
     }, []);
 
     useImperativeHandle(ref, () => ({
       get ws() { return wsRef.current; },
-      setSymbol: (s) => { setDataErr(null); void wsRef.current?.chart.setMarket({ symbol: s }); },
+      setSymbol: (s) => { setDataErr(null); setProxyNote(null); void wsRef.current?.chart.setMarket({ symbol: s }); },
       runPine: async (source) => {
         const chart = wsRef.current?.chart;
         if (!chart) return { ok: false, error: "Graphique pas encore prêt" };
@@ -117,6 +120,12 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
             Données momentanément indisponibles pour <b className="text-fg">{dataErr}</b> (source de prix saturée).
             <button onClick={() => { setDataErr(null); void wsRef.current?.chart.setMarket({ symbol: "BTCUSDT" }); }} className="ml-2 text-accent hover:underline">Voir le Bitcoin</button>
             <button onClick={() => setDataErr(null)} className="ml-2 text-mute hover:text-fg">✕</button>
+          </div>
+        )}
+        {proxyNote && !dataErr && (
+          <div className="absolute bottom-12 left-1/2 z-10 -translate-x-1/2 rounded-md border border-line bg-panel/90 px-3 py-1.5 text-[11px] text-dim">
+            Source principale lente : prix affichés via {proxyNote}.
+            <button onClick={() => setProxyNote(null)} className="ml-2 text-mute hover:text-fg">✕</button>
           </div>
         )}
         {state === "error" && (

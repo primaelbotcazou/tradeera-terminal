@@ -46,11 +46,11 @@ async function load(id: string, src: (typeof SOURCES)[number]): Promise<OHLCV[]>
   if (hit && Date.now() - hit.at < ttl) return hit.p;
   const p = (async () => {
     let last: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        // Dernière tentative : plage par défaut du serveur (plus courte, plus sûre).
-        const rq = attempt < 2 ? `&range=${src.range}` : "";
-        const r = await fetch(`${base}/api/candles?id=${encodeURIComponent(id)}&interval=${src.iv}${rq}`);
+        // 2e tentative : plage par défaut du serveur (plus courte, plus sûre). 10 s max par essai.
+        const rq = attempt === 0 ? `&range=${src.range}` : "";
+        const r = await fetch(`${base}/api/candles?id=${encodeURIComponent(id)}&interval=${src.iv}${rq}`, { signal: AbortSignal.timeout(10_000) });
         const d = (await r.json()) as Raw & { error?: string };
         if (!r.ok) throw new Error(d.error || `Erreur ${r.status}`);
         const off = (d.gmtoffset ?? 0) * 1000;
@@ -65,8 +65,17 @@ async function load(id: string, src: (typeof SOURCES)[number]): Promise<OHLCV[]>
         return bars.filter((b, i) => i === 0 || b.time !== bars[i - 1].time);
       } catch (e) {
         last = e;
-        await new Promise((res) => setTimeout(res, 600 * (attempt + 1)));
+        await new Promise((res) => setTimeout(res, 400));
       }
+    }
+    // Secours temps réel : équivalent coté sur Binance (ex. PAXG ≈ once d'or).
+    const proxy = PROXY[id];
+    if (proxy) {
+      try {
+        const bars = await binanceKlines(proxy.symbol, src.min);
+        window.dispatchEvent(new CustomEvent("olin-data-proxy", { detail: { id, label: proxy.label } }));
+        return bars;
+      } catch {}
     }
     memo.delete(key);
     // Prévient la page pour afficher un message clair au lieu d'un graphique vide.
@@ -75,6 +84,20 @@ async function load(id: string, src: (typeof SOURCES)[number]): Promise<OHLCV[]>
   })();
   memo.set(key, { at: Date.now(), p });
   return p;
+}
+
+const PROXY: Record<string, { symbol: string; label: string }> = {
+  XAUUSD: { symbol: "PAXGUSDT", label: "PAXG/USDT (Binance), adossé à l'once d'or" },
+  EURUSD: { symbol: "EURUSDT", label: "EUR/USDT (Binance)" },
+};
+const BN_IV: Record<number, string> = { 1: "1m", 5: "5m", 15: "15m", 30: "30m", 60: "1h", 1440: "1d", 10080: "1w", 43200: "1M" };
+async function binanceKlines(symbol: string, min: number): Promise<OHLCV[]> {
+  const iv = BN_IV[min];
+  if (!iv) throw new Error("intervalle non servi");
+  const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${iv}&limit=1000`, { signal: AbortSignal.timeout(10_000) });
+  if (!r.ok) throw new Error(`Binance ${r.status}`);
+  const rows = (await r.json()) as [number, string, string, string, string, string][];
+  return rows.map((k) => ({ time: k[0], open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
 }
 
 /** Regroupe des barres de base en barres de `min` minutes (ex. 60 → 240). */

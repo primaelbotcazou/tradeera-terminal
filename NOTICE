@@ -1,0 +1,6 @@
+Olin Terminal
+
+This product includes Vela (https://velacharts.dev), Copyright LuxAlgo,
+licensed under the Apache License, Version 2.0.
+
+Pine Script support uses @luxalgo/vela-pinets and pinets, licensed under AGPL-3.0.

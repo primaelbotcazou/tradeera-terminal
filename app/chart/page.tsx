@@ -154,9 +154,7 @@ export default function ChartPage() {
           </aside>
         )}
       </div>
-      <p className="text-[10.5px] text-mute">
-        Graphiques <a href="https://velacharts.dev" target="_blank" rel="noreferrer" className="text-dim hover:underline">Vela™</a> par LuxAlgo · Indices, FX et matières premières en différé (Yahoo), crypto en temps réel (Binance).
-      </p>
+
     </div>
   );
 }

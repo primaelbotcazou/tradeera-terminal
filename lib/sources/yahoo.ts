@@ -103,15 +103,19 @@ async function fromStooq(symbol: string, interval: Interval): Promise<Series> {
   return { symbol, price: candles.at(-1)!.close, prevClose: candles.at(-2)?.close ?? candles.at(-1)!.close, gmtoffset: 0, candles };
 }
 
+const deadline = <T,>(p: Promise<T>, ms: number, label: string) =>
+  Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${label} : délai dépassé`)), ms))]);
+
 export async function getSeries(symbol: string, interval: Interval = "1d", range?: string): Promise<Series> {
   const r = range || DEFAULT_RANGE[interval];
   const ttl = interval === "1m" || interval === "5m" ? 20 : interval.endsWith("m") ? 60 : 600;
   return cached(`y:${symbol}:${interval}:${r}`, ttl, async () => {
-    try {
+    const yahoo = deadline((async () => {
       const data = await yget<YahooChart>(`/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${r}&includePrePost=false`, ttl);
       const res = data.chart.result?.[0];
       if (!res) throw new Error(data.chart.error?.description || "Réponse Yahoo vide");
       const candles = toCandles(res);
+      if (!candles.length) throw new Error("Yahoo : aucune bougie");
       return {
         symbol: res.meta.symbol,
         price: res.meta.regularMarketPrice,
@@ -119,11 +123,16 @@ export async function getSeries(symbol: string, interval: Interval = "1d", range
         currency: res.meta.currency,
         gmtoffset: res.meta.gmtoffset,
         candles,
-      };
+      } as Series;
+    })(), 7000, "Yahoo");
+    // Toutes les sources en parallèle : la première qui répond gagne (Yahoo d'abord s'il est rapide).
+    const backups: Promise<Series>[] = [deadline(fromTwelveData(symbol, interval), 7000, "Twelve Data")];
+    if (STOOQ[symbol] && !interval.endsWith("m")) backups.push(deadline(fromStooq(symbol, interval), 7000, "Stooq"));
+    try {
+      return await Promise.any([yahoo, ...backups]);
     } catch (e) {
-      try { return await fromTwelveData(symbol, interval); } catch {}
-      try { return await fromStooq(symbol, interval); } catch {}
-      throw e;
+      const errs = (e as AggregateError).errors?.map((x: Error) => x.message).join(" · ");
+      throw new Error(errs || "Sources de prix indisponibles");
     }
   });
 }
