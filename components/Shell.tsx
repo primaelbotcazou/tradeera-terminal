@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import clsx from "clsx";
 import { useEffect, useState, type ReactNode } from "react";
 import TickerTape from "./TickerTape";
+import AlertCenter from "@/components/AlertCenter";
 import CommandPalette from "./CommandPalette";
 
 const NAV = [
@@ -18,6 +19,9 @@ const NAV = [
   { href: "/options", label: "Options Flow", icon: "M4 20 10 8l4 6 6-10M14 4h6v6" },
   { href: "/copier", label: "Trade Copier", icon: "M8 8h10v12H8zM6 16H4V4h12v2" },
 ];
+
+const MOBILE_NAV = ["/", "/chart", "/cot", "/trump"];
+const SHORT: Record<string, string> = { "/": "Accueil", "/chart": "Graphique", "/cot": "COT", "/trump": "Trump" };
 
 const SESSIONS = [
   { name: "Sydney", tz: "Australia/Sydney", open: 7, close: 16 },
@@ -121,11 +125,34 @@ export default function Shell({ children }: { children: ReactNode }) {
               <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
               Rechercher<span className="ml-6 flex gap-0.5"><kbd>⌘</kbd><kbd>K</kbd></span>
             </button>
-            <div className="ml-auto"><Sessions /></div>
+            <div className="ml-auto flex items-center gap-3"><Sessions /><AlertCenter /></div>
           </div>
           <TickerTape />
         </header>
-        <main className="flex-1 p-4 lg:p-6">{children}</main>
+        <main className="flex-1 p-4 pb-24 lg:p-6 lg:pb-6">{children}</main>
+        {/* Mobile : navigation basse façon application */}
+        <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/90 backdrop-blur-xl lg:hidden">
+          <div className="grid grid-cols-5">
+            {MOBILE_NAV.map((href) => {
+              const n = NAV.find((x) => x.href === href)!;
+              const active = n === current;
+              return (
+                <Link key={href} href={href} className={clsx("flex flex-col items-center gap-0.5 py-2 text-[10px] font-medium transition-colors", active ? "text-white" : "text-mute")}>
+                  <span className={clsx("grid h-7 w-11 place-items-center rounded-full transition-colors", active && "bg-electric/40 shadow-[0_0_16px_-4px_rgba(74,72,224,.9)]")}>
+                    <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={n.icon} /></svg>
+                  </span>
+                  {SHORT[href] ?? n.label}
+                </Link>
+              );
+            })}
+            <button onClick={() => setOpen(true)} className={clsx("flex flex-col items-center gap-0.5 py-2 text-[10px] font-medium", !MOBILE_NAV.includes(current?.href ?? "") ? "text-white" : "text-mute")}>
+              <span className={clsx("grid h-7 w-11 place-items-center rounded-full", !MOBILE_NAV.includes(current?.href ?? "") && "bg-electric/40")}>
+                <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></svg>
+              </span>
+              Plus
+            </button>
+          </div>
+        </nav>
         <CommandPalette nav={NAV} />
       </div>
     </div>

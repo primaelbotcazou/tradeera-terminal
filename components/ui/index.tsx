@@ -1,12 +1,14 @@
 "use client";
 import clsx from "clsx";
+import { useTween } from "@/lib/useFlash";
 import type { ReactNode } from "react";
 
-export function Panel({ title, subtitle, right, children, className, bodyClass }: {
+export function Panel({ title, subtitle, right, children, className, bodyClass, halo }: {
   title?: ReactNode; subtitle?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; bodyClass?: string;
+  halo?: "up" | "down" | "gold" | "electric";
 }) {
   return (
-    <section className={clsx("panel flex min-w-0 flex-col", className)}>
+    <section className={clsx("panel flex min-w-0 flex-col", halo && `halo halo-${halo}`, className)}>
       {(title || right) && (
         <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0">
@@ -94,20 +96,22 @@ export function Sparkline({ data, width = 90, height = 26, className, color }: {
           <stop offset="1" stopColor={c} stopOpacity="0" />
         </linearGradient>
       </defs>
-      <path d={`${d} L${width},${height} L0,${height} Z`} fill={`url(#${id})`} />
-      <path d={d} fill="none" stroke={c} strokeWidth="1.4" strokeLinejoin="round" />
+      <path d={`${d} L${width},${height} L0,${height} Z`} fill={`url(#${id})`} className="spark-fill" />
+      <path d={d} fill="none" stroke={c} strokeWidth="1.4" strokeLinejoin="round" pathLength={1} className="spark-draw" />
     </svg>
   );
 }
 
 // Jauge demi-cercle : value de min à max
-export function Gauge({ value, min = -100, max = 100, label, sub, size = 150 }: { value: number; min?: number; max?: number; label?: string; sub?: string; size?: number }) {
+export function Gauge({ value: target, min = -100, max = 100, label, sub, size = 150 }: { value: number; min?: number; max?: number; label?: string; sub?: string; size?: number }) {
+  // Départ au milieu puis glissement vers la valeur : la jauge « se remplit » à l'affichage.
+  const value = useTween(target, 1100);
   const t = Math.max(0, Math.min(1, (value - min) / (max - min)));
   const r = size / 2 - 10, cx = size / 2, cy = size / 2;
   const a = Math.PI * (1 - t);
   const x = cx + r * Math.cos(a), y = cy - r * Math.sin(a);
   const color = t > 0.6 ? "var(--color-up)" : t < 0.4 ? "var(--color-down)" : "var(--color-gold)";
-  const id = `g${size}${Math.round(value)}`;
+  const id = `g${size}${label ?? ""}`.replace(/\W/g, "");
   return (
     <div className="flex flex-col items-center">
       <svg width={size} height={size / 2 + 14} viewBox={`0 0 ${size} ${size / 2 + 14}`}>
@@ -121,6 +125,7 @@ export function Gauge({ value, min = -100, max = 100, label, sub, size = 150 }: 
         <path d={`M${cx - r},${cy} A${r},${r} 0 0 1 ${cx + r},${cy}`} fill="none" stroke="var(--color-panel-3)" strokeWidth="9" strokeLinecap="round" />
         <path d={`M${cx - r},${cy} A${r},${r} 0 0 1 ${cx + r},${cy}`} fill="none" stroke={`url(#${id})`} strokeOpacity=".9" strokeWidth="9" strokeLinecap="round"
           strokeDasharray={`${Math.PI * r * t} ${Math.PI * r}`} />
+        <circle cx={x} cy={y} r="9" fill={color} opacity=".18" className="gauge-glow" />
         <circle cx={x} cy={y} r="6" fill="var(--color-bg)" stroke={color} strokeWidth="3" />
         <text x={cx} y={cy - 4} textAnchor="middle" className="num" fill="var(--color-fg)" fontSize={size / 6.2} fontWeight="700">
           {Math.round(value)}
@@ -137,7 +142,7 @@ export function Bar({ value, max = 100, tone }: { value: number; max?: number; t
   const c = tone === "up" ? "bg-up" : tone === "down" ? "bg-down" : "bg-gold";
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-panel-3">
-      <div className={clsx("h-full rounded-full", c)} style={{ width: `${w}%` }} />
+      <div className={clsx("bar-grow h-full rounded-full transition-[width] duration-700 ease-out", c)} style={{ width: `${w}%` }} />
     </div>
   );
 }

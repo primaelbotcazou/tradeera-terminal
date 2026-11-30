@@ -84,7 +84,7 @@ export default function ChartPage() {
   const go = (s: string) => { setSymbol(s); chart.current?.setSymbol(s); };
 
   return (
-    <div className="flex h-[calc(100vh-7.5rem)] min-h-[560px] flex-col gap-3">
+    <div className="flex h-[calc(100dvh-13.5rem)] min-h-[460px] flex-col gap-3 lg:h-[calc(100dvh-7.5rem)] lg:min-h-[560px]">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1">
           {QUICK.map((q) => (

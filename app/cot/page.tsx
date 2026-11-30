@@ -233,6 +233,7 @@ function CotDetail({ id }: { id: string }) {
   return (
     <div className="space-y-4">
       <Panel
+        halo={data.cotIndex >= 60 ? "up" : data.cotIndex <= 40 ? "down" : "electric"}
         title={<span className="flex items-center gap-2">{data.market.name} <Badge tone={signalTone(data.signal)}>{data.signal}</Badge></span>}
         subtitle={`Code CFTC ${data.market.code} · rapport du ${new Date(l.date).toLocaleDateString("fr-FR")}`}
         right={<Segmented value={range} onChange={setRange} size="xs" options={[{ value: "52", label: "1 an" }, { value: "104", label: "2 ans" }, { value: "all", label: "3 ans" }]} />}

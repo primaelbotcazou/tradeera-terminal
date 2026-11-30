@@ -93,7 +93,7 @@ export default function MacroPage() {
         </Panel>
 
         <div className="space-y-4">
-          <Panel title="Macro Score USD" subtitle="Synthèse inflation, emploi, croissance, politique monétaire">
+          <Panel halo={!s ? undefined : s.total >= 20 ? "up" : s.total <= -20 ? "down" : "gold"} title="Macro Score USD" subtitle="Synthèse inflation, emploi, croissance, politique monétaire">
             {mErr ? <ErrorState error={mErr} /> : !s ? <Skeleton className="h-56" /> : (
               <>
                 <Gauge value={s.total} label={s.label} size={200} />

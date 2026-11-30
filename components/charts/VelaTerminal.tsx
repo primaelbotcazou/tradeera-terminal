@@ -93,6 +93,12 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
           const noMark = () => { for (const c of ws.cells()) c.chart?.renderer.set("attribution", false); ws.chart.renderer.set("attribution", false); };
           noMark();
           ws.chart.on("market:changed", noMark);
+          // Annonces éco à fort impact en étiquettes sur l'axe du temps.
+          const { ecoMarks } = await import("@/lib/vela/ecoMarks");
+          const eco = ws.chart.marks.defineGroup({ id: "eco", label: "Annonces éco ★★★" });
+          const loadMarks = () => { const sym = ws.chart.market?.symbol ?? symbol; void ecoMarks(sym).then((m) => { if (!disposed) eco.set(m); }).catch(() => {}); };
+          loadMarks();
+          ws.chart.on("market:changed", loadMarks);
           // Le graphique peut rester sans données (source indisponible) : on retire l'écran de chargement.
           setTimeout(() => { if (!disposed) setState((st) => (st === "loading" ? "ready" : st)); }, 12000);
           ws.chart.on("market:changed", (m: { symbol?: string }) => { if (m?.symbol) onSymbol?.(m.symbol); });

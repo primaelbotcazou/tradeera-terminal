@@ -32,12 +32,26 @@ body { font-family: var(--font-sans); font-feature-settings: "cv11", "ss01"; -we
 ::-webkit-scrollbar-thumb { background: var(--color-line-2); border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
+/* Cartes « verre dépoli » : fond translucide + flou de ce qui passe derrière (halos électriques) */
 .panel {
-  background: linear-gradient(180deg, rgba(120,161,245,0.035), rgba(120,161,245,0) 45%), var(--color-panel);
-  border: 1px solid var(--color-line);
+  background: linear-gradient(180deg, rgba(120,161,245,0.06), rgba(120,161,245,0.01) 45%), rgba(10,13,46,.62);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgba(120,161,245,.13);
   border-radius: 12px;
-  box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 10px 30px -18px rgba(0,0,0,.8);
+  box-shadow: 0 1px 0 rgba(255,255,255,.06) inset, 0 12px 32px -18px rgba(0,0,0,.85);
+  transition: border-color .25s, box-shadow .25s, transform .25s;
 }
+.panel:hover { border-color: rgba(120,161,245,.22); }
+/* Halo coloré selon le sentiment (haussier, baissier, or, neutre électrique) */
+.halo {
+  background: radial-gradient(120% 70% at 50% -15%, var(--halo), transparent 62%),
+              linear-gradient(180deg, rgba(120,161,245,0.06), rgba(120,161,245,0.01) 45%), rgba(10,13,46,.62);
+}
+.halo-up { --halo: rgba(31,207,138,.32); box-shadow: 0 0 0 1px rgba(31,207,138,.18), 0 0 34px -14px rgba(31,207,138,.6); }
+.halo-down { --halo: rgba(242,71,94,.32); box-shadow: 0 0 0 1px rgba(242,71,94,.18), 0 0 34px -14px rgba(242,71,94,.6); }
+.halo-gold { --halo: rgba(232,182,76,.3); box-shadow: 0 0 0 1px rgba(232,182,76,.16), 0 0 34px -14px rgba(232,182,76,.55); }
+.halo-electric { --halo: rgba(74,72,224,.4); box-shadow: 0 0 0 1px rgba(74,72,224,.25), 0 0 34px -14px rgba(74,72,224,.7); }
 .glow-up { box-shadow: 0 0 0 1px rgba(31,207,138,.25), 0 0 24px -8px rgba(31,207,138,.5); }
 .glow-down { box-shadow: 0 0 0 1px rgba(242,71,94,.25), 0 0 24px -8px rgba(242,71,94,.5); }
 
@@ -59,6 +73,45 @@ body { font-family: var(--font-sans); font-feature-settings: "cv11", "ss01"; -we
   background: linear-gradient(90deg, transparent, rgba(255,255,255,.04), transparent); animation: shimmer 1.4s infinite; }
 
 .fade-in { animation: fade .35s ease-out; }
+
+/* Transitions entre pages */
+@keyframes page-in { from { opacity: 0; transform: translateY(10px) scale(.995); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+.page-enter { animation: page-in .45s cubic-bezier(.2,.8,.2,1); }
+/* Apparition en cascade des cartes */
+.page-enter .panel { animation: fade .5s cubic-bezier(.2,.8,.2,1) both; }
+.page-enter .panel:nth-child(2) { animation-delay: .04s; } .page-enter .panel:nth-child(3) { animation-delay: .08s; }
+.page-enter .panel:nth-child(4) { animation-delay: .12s; } .page-enter .panel:nth-child(5) { animation-delay: .16s; }
+.page-enter .panel:nth-child(6) { animation-delay: .2s; }
+
+/* Courbes qui se dessinent */
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.spark-draw { stroke-dasharray: 1; stroke-dashoffset: 0; animation: draw 1.1s cubic-bezier(.4,0,.2,1) both; }
+@keyframes rise { from { opacity: 0; } to { opacity: 1; } }
+.spark-fill { animation: rise 1.2s ease-out both; }
+@keyframes glow-pulse { 0%,100% { opacity: .15; } 50% { opacity: .35; } }
+.gauge-glow { animation: glow-pulse 2.4s ease-in-out infinite; }
+
+/* Prix : flash sur les chiffres */
+.flash-up .num, .num.flash-up { color: var(--color-up); }
+.flash-down .num, .num.flash-down { color: var(--color-down); }
+
+/* Notifications */
+@keyframes toast-in { from { opacity: 0; transform: translateY(-8px) scale(.98); } to { opacity: 1; transform: none; } }
+.toast-in { animation: toast-in .3s cubic-bezier(.2,.8,.2,1); }
+
+/* Tableau de bord personnalisable */
+.react-grid-item.react-grid-placeholder { background: var(--color-electric); opacity: .18; border-radius: 12px; }
+.react-grid-item > .react-resizable-handle::after { border-color: var(--color-accent) !important; }
+.react-grid-item { transition: transform .2s ease, width .2s, height .2s; }
+.react-grid-item.cssTransforms { transition-property: transform, width, height; }
+.dash-editing .react-grid-item > .panel { outline: 1px dashed rgba(120,161,245,.35); outline-offset: 2px; cursor: grab; }
+
+/* Mobile : barre de navigation basse */
+.safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
 @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 body::before {

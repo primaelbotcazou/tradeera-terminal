@@ -82,7 +82,7 @@ export default function TrumpPage() {
 
       <div className="space-y-4">
         <div className="grid gap-4 lg:grid-cols-[260px_1fr_1fr]">
-          <Panel title="Indice de risque Trump" subtitle="24 dernières heures">
+          <Panel halo={risk.value >= 50 ? "down" : risk.value >= 25 ? "gold" : "up"} title="Indice de risque Trump" subtitle="24 dernières heures">
             <Gauge value={risk.value} min={0} max={100} size={170} label={risk.value >= 50 ? "Risque élevé" : risk.value >= 25 ? "Risque modéré" : "Calme"} sub={`${risk.count} éléments · ${risk.high} à fort impact`} />
           </Panel>
           <Panel title="Thèmes dominants" subtitle="Sur le fil en cours">

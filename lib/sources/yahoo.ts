@@ -176,8 +176,8 @@ export async function getQuotes(symbols: string[]): Promise<Record<string, Quote
   let intraday: Awaited<ReturnType<typeof getSpark>> = {};
   let daily: Awaited<ReturnType<typeof getSpark>> = {};
   [intraday, daily] = await Promise.all([
-    getSpark(symbols, "1d", "5m").catch(() => ({})),
-    getSpark(symbols, "5d", "1d").catch(() => ({})),
+    deadline(getSpark(symbols, "1d", "5m"), 7000, "Yahoo").catch(() => ({})),
+    deadline(getSpark(symbols, "5d", "1d"), 7000, "Yahoo").catch(() => ({})),
   ]);
   for (const s of symbols) {
     const d = daily[s], i = intraday[s];
@@ -185,6 +185,21 @@ export async function getQuotes(symbols: string[]): Promise<Record<string, Quote
     if (price == null) continue;
     const prev = d && d.c.length >= 2 ? d.c[d.c.length - 2] : i?.prev ?? price;
     res[s] = { symbol: s, price, change: price - prev, changePct: prev ? ((price - prev) / prev) * 100 : 0, spark: (i?.c.length ? i.c : d?.c || []).slice(-60) };
+  }
+  // Secours Stooq pour les symboles que Yahoo n'a pas servis (prix + clôture précédente).
+  const missing = symbols.filter((s) => !res[s] && STOOQ[s]);
+  if (missing.length) {
+    try {
+      const csv = await deadline(fetchText(`https://stooq.com/q/l/?s=${missing.map((s) => STOOQ[s]).join("+")}&f=sd2t2ohlcp&h&e=csv`, 30), 6000, "Stooq");
+      const back = Object.fromEntries(missing.map((s) => [STOOQ[s].toUpperCase(), s]));
+      for (const line of csv.trim().split("\n").slice(1)) {
+        const [sym, , , o, , , c, p] = line.split(",");
+        const s = back[sym?.toUpperCase()];
+        const price = Number(c), prev = Number(p) || Number(o);
+        if (!s || !isFinite(price) || !price) continue;
+        res[s] = { symbol: s, price, change: price - prev, changePct: prev ? ((price - prev) / prev) * 100 : 0, spark: [prev, price] };
+      }
+    } catch {}
   }
   return res;
 }
