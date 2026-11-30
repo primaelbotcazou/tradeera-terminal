@@ -23,10 +23,17 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
     const wsRef = useRef<VelaWorkspace | null>(null);
     const [state, setState] = useState<"loading" | "ready" | "error">("loading");
     const [err, setErr] = useState("");
+    const [dataErr, setDataErr] = useState<string | null>(null);
+
+    useEffect(() => {
+      const on = (e: Event) => setDataErr((e as CustomEvent<{ id: string }>).detail.id);
+      window.addEventListener("olin-data-error", on);
+      return () => window.removeEventListener("olin-data-error", on);
+    }, []);
 
     useImperativeHandle(ref, () => ({
       get ws() { return wsRef.current; },
-      setSymbol: (s) => { void wsRef.current?.chart.setMarket({ symbol: s }); },
+      setSymbol: (s) => { setDataErr(null); void wsRef.current?.chart.setMarket({ symbol: s }); },
       runPine: async (source) => {
         const chart = wsRef.current?.chart;
         if (!chart) return { ok: false, error: "Graphique pas encore prêt" };
@@ -46,7 +53,8 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
             import("@luxalgo/vela/providers/binance"),
             import("@luxalgo/vela/plugin"),
             import("@luxalgo/vela/locales/fr"),
-            import("@luxalgo/vela-pinets"), // AGPL-3.0 : module isolé, retirable (voir README)
+            // AGPL-3.0 : module isolé, retirable (voir README). Non bloquant s'il échoue.
+            import("@luxalgo/vela-pinets").catch((e) => { console.warn("Moteur Pine indisponible", e); return null; }),
             import("@/lib/vela/olinProvider"),
             import("@/lib/vela/indicators"),
           ]);
@@ -63,23 +71,30 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
           const ws = new VelaWorkspace(host.current, {
             layout: false,
             symbol,
-            timeframe: "60",
+            timeframe: "D",
             live: true,
             locale: "fr",
             theme,
             upColor: OLIN.up,
             downColor: OLIN.down,
-            persist: "olin-terminal-chart",
+            persist: "olin-terminal-chart-v2",
             providers: {
               olin: () => olinProvider,
               binance: () => new BinanceProvider(),
             },
-            engines: { pine: () => new pine.PineWorkerEngine() },
+            ...(pine ? { engines: { pine: () => new pine.PineWorkerEngine() } } : {}),
             indicators: scripts.map((s) => ({ name: s.name, script: s.script, language: "pine", enabled: false })),
           });
           wsRef.current = ws;
+          // Pas de filigrane Vela sur le graphique : l'attribution figure en pied de page.
+          const noMark = () => { for (const c of ws.cells()) c.chart?.renderer.set("attribution", false); ws.chart.renderer.set("attribution", false); };
+          noMark();
+          ws.chart.on("market:changed", noMark);
+          // Le graphique peut rester sans données (source indisponible) : on retire l'écran de chargement.
+          setTimeout(() => { if (!disposed) setState((st) => (st === "loading" ? "ready" : st)); }, 12000);
           ws.chart.on("market:changed", (m: { symbol?: string }) => { if (m?.symbol) onSymbol?.(m.symbol); });
           await ws.chart.ready();
+          noMark();
           if (!disposed) setState("ready");
         } catch (e) {
           console.error(e);
@@ -93,9 +108,16 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
 
     return (
       <div className="relative h-full w-full overflow-hidden rounded-xl border border-line bg-bg">
-        <div ref={host} className="absolute inset-0" />
+        <div ref={host} className="olin-vela absolute inset-0" />
         {state === "loading" && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-mute">Chargement du graphique…</div>
+        )}
+        {dataErr && state !== "error" && (
+          <div className="absolute left-1/2 top-16 z-10 -translate-x-1/2 rounded-lg border border-down/40 bg-panel px-4 py-2.5 text-center text-xs text-dim shadow-xl">
+            Données momentanément indisponibles pour <b className="text-fg">{dataErr}</b> (source de prix saturée).
+            <button onClick={() => { setDataErr(null); void wsRef.current?.chart.setMarket({ symbol: "BTCUSDT" }); }} className="ml-2 text-accent hover:underline">Voir le Bitcoin</button>
+            <button onClick={() => setDataErr(null)} className="ml-2 text-mute hover:text-fg">✕</button>
+          </div>
         )}
         {state === "error" && (
           <div className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-down">Le graphique n&apos;a pas pu démarrer : {err}</div>

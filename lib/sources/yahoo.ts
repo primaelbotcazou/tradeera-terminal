@@ -1,4 +1,4 @@
-import { cached, fetchJson } from "../http";
+import { cached, fetchJson, fetchText } from "../http";
 
 // Prix via l'API publique de Yahoo Finance.
 // Yahoo limite les rafales venant des serveurs cloud (HTTP 429) : on regroupe les symboles en une seule requête
@@ -83,6 +83,26 @@ async function fromTwelveData(symbol: string, interval: Interval): Promise<Serie
   return { symbol, price: candles.at(-1)!.close, prevClose: candles.at(-2)?.close ?? candles.at(-1)!.close, candles };
 }
 
+// Secours gratuit (sans clé) pour le journalier / hebdo / mensuel : CSV Stooq.
+const STOOQ: Record<string, string> = {
+  "GC=F": "xauusd", "SI=F": "xagusd", "CL=F": "cl.f", "NG=F": "ng.f", "HG=F": "hg.f",
+  "^GSPC": "^spx", "^NDX": "^ndx", "^DJI": "^dji", "^GDAXI": "^dax", "^FCHI": "^cac", "^FTSE": "^ukx", "^N225": "^nkx",
+  "EURUSD=X": "eurusd", "GBPUSD=X": "gbpusd", "JPY=X": "usdjpy", "CHF=X": "usdchf", "AUDUSD=X": "audusd",
+  "NZDUSD=X": "nzdusd", "CAD=X": "usdcad", "DX-Y.NYB": "dx.f", "^TNX": "10usy.b", "BTC-USD": "btcusd", "ETH-USD": "ethusd",
+};
+async function fromStooq(symbol: string, interval: Interval): Promise<Series> {
+  const st = STOOQ[symbol];
+  const i = interval === "1d" ? "d" : interval === "1wk" ? "w" : interval === "1mo" ? "m" : null;
+  if (!st || !i) throw new Error("pas de secours Stooq");
+  const csv = await fetchText(`https://stooq.com/q/d/l/?s=${encodeURIComponent(st)}&i=${i}`, 600);
+  const rows = csv.trim().split("\n").slice(1).map((l) => l.split(","));
+  const candles = rows
+    .filter((r) => r.length >= 5 && !isNaN(+r[4]))
+    .map((r) => ({ time: Math.floor(Date.parse(r[0] + "T00:00:00Z") / 1000), open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +(r[5] || 0) }));
+  if (!candles.length) throw new Error("Stooq vide");
+  return { symbol, price: candles.at(-1)!.close, prevClose: candles.at(-2)?.close ?? candles.at(-1)!.close, gmtoffset: 0, candles };
+}
+
 export async function getSeries(symbol: string, interval: Interval = "1d", range?: string): Promise<Series> {
   const r = range || DEFAULT_RANGE[interval];
   const ttl = interval === "1m" || interval === "5m" ? 20 : interval.endsWith("m") ? 60 : 600;
@@ -101,7 +121,9 @@ export async function getSeries(symbol: string, interval: Interval = "1d", range
         candles,
       };
     } catch (e) {
-      try { return await fromTwelveData(symbol, interval); } catch { throw e; }
+      try { return await fromTwelveData(symbol, interval); } catch {}
+      try { return await fromStooq(symbol, interval); } catch {}
+      throw e;
     }
   });
 }

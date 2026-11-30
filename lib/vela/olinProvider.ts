@@ -2,7 +2,7 @@
 // Fournisseur de données Vela pour les instruments de l'Olin Terminal (indices, FX,
 // matières premières, taux) : il lit /api/candles (Yahoo + repli Twelve Data).
 // La crypto passe par le fournisseur Binance intégré à Vela (temps réel natif).
-import type { DataProvider, OHLCV, SymbolDescriptor, SymbolInfo } from "@luxalgo/vela";
+import { DataUnavailableError, type DataProvider, type OHLCV, type SymbolDescriptor, type SymbolInfo } from "@luxalgo/vela";
 import { INSTRUMENTS, BY_ID, type AssetClass } from "@/lib/instruments";
 
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -14,7 +14,7 @@ const SOURCES = [
   { min: 5, iv: "5m", range: "1mo" },
   { min: 15, iv: "15m", range: "1mo" },
   { min: 30, iv: "30m", range: "1mo" },
-  { min: 60, iv: "60m", range: "2y" },
+  { min: 60, iv: "60m", range: "1y" },
   { min: 1440, iv: "1d", range: "20y" },
   { min: 10080, iv: "1wk", range: "max" },
   { min: 43200, iv: "1mo", range: "max" },
@@ -48,7 +48,9 @@ async function load(id: string, src: (typeof SOURCES)[number]): Promise<OHLCV[]>
     let last: unknown;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const r = await fetch(`${base}/api/candles?id=${encodeURIComponent(id)}&interval=${src.iv}&range=${src.range}`);
+        // Dernière tentative : plage par défaut du serveur (plus courte, plus sûre).
+        const rq = attempt < 2 ? `&range=${src.range}` : "";
+        const r = await fetch(`${base}/api/candles?id=${encodeURIComponent(id)}&interval=${src.iv}${rq}`);
         const d = (await r.json()) as Raw & { error?: string };
         if (!r.ok) throw new Error(d.error || `Erreur ${r.status}`);
         const off = (d.gmtoffset ?? 0) * 1000;
@@ -59,6 +61,7 @@ async function load(id: string, src: (typeof SOURCES)[number]): Promise<OHLCV[]>
           return { time: t, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume };
         });
         bars.sort((a, b) => a.time - b.time);
+        if (!bars.length) throw new Error("Aucune donnée");
         return bars.filter((b, i) => i === 0 || b.time !== bars[i - 1].time);
       } catch (e) {
         last = e;
@@ -66,6 +69,8 @@ async function load(id: string, src: (typeof SOURCES)[number]): Promise<OHLCV[]>
       }
     }
     memo.delete(key);
+    // Prévient la page pour afficher un message clair au lieu d'un graphique vide.
+    window.dispatchEvent(new CustomEvent("olin-data-error", { detail: { id, message: last instanceof Error ? last.message : String(last) } }));
     throw last;
   })();
   memo.set(key, { at: Date.now(), p });
@@ -101,7 +106,14 @@ export const olinProvider: DataProvider = {
     const exact = SOURCES.find((s) => s.min === min);
     const src = exact ?? [...SOURCES].reverse().find((s) => s.min < min && min % s.min === 0 && s.min < 1440);
     if (!src) return [];
-    let bars = await load(id, src);
+    let bars: OHLCV[];
+    try {
+      bars = await load(id, src);
+    } catch (e) {
+      // Intraday indisponible (source limitée) : on bascule le graphique en journalier.
+      if (src.min < 1440) throw new DataUnavailableError({ reason: "timeframe", finest: "1D", default: "1D" });
+      throw e;
+    }
     if (!exact) bars = aggregate(bars, min);
     // Fenêtre demandée (historique profond par pages : vide = fin de l'historique).
     if (range.to != null) bars = bars.filter((b) => b.time <= range.to!);

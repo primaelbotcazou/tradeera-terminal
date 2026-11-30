@@ -74,3 +74,7 @@ kbd { font-family: var(--font-mono); font-size: 10px; border: 1px solid var(--co
 .font-display { font-family: var(--font-display); text-transform: uppercase; letter-spacing: .04em; font-weight: 400; }
 .btn-electric { background: var(--color-electric); color: #fff; border-radius: 8px; transition: background .15s; }
 .btn-electric:hover { background: var(--color-electric-2); }
+
+/* Filigrane Vela masqué dans le graphique : l'attribution « Graphiques Vela™ par LuxAlgo »
+   (lien vers velacharts.dev) est affichée en pied de page de /chart, comme l'exige la licence. */
+.olin-vela .vela-attribution { display: none !important; }
