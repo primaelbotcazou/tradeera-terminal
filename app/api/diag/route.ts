@@ -1,0 +1,36 @@
+// Diagnostic des sources de données vues depuis le serveur (statut HTTP + extrait).
+export const dynamic = "force-dynamic";
+const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+const PROBES: Record<string, string> = {
+  yahoo1: "https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval=15m&range=5d",
+  yahoo2: "https://query2.finance.yahoo.com/v8/finance/chart/GC=F?interval=15m&range=5d",
+  stooqDaily: "https://stooq.com/q/d/l/?s=xauusd&i=d",
+  stooqIntra: "https://stooq.com/q/d/l/?s=xauusd&i=5",
+  stooqQuote: "https://stooq.com/q/l/?s=xauusd+^spx+eurusd&f=sd2t2ohlcp&h&e=csv",
+  kraken: "https://api.kraken.com/0/public/OHLC?pair=EURUSD&interval=15",
+  krakenPaxg: "https://api.kraken.com/0/public/OHLC?pair=PAXGUSD&interval=15",
+  binance: "https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=15m&limit=5",
+  binanceVision: "https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=15m&limit=5",
+  cnbcQuote: "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=.SPX%7C.NDX%7C%40GC.1%7CEUR%3D&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1",
+  cnbcChart: "https://ts-api.cnbc.com/harmony/app/charts/5D.json?symbol=.SPX",
+  cnbcChart1Y: "https://ts-api.cnbc.com/harmony/app/charts/1Y.json?symbol=%40GC.1",
+  fredCsv: "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL",
+  cboe: "https://cdn.cboe.com/api/global/delayed_quotes/options/SPY.json",
+  cftc: "https://publicreporting.cftc.gov/resource/6dca-aqww.json?$limit=1",
+  ff: "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
+  trump: "https://trumpstruth.org/feed",
+};
+export async function GET() {
+  const out = await Promise.all(Object.entries(PROBES).map(async ([k, url]) => {
+    const t0 = Date.now();
+    try {
+      const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "*/*" }, signal: AbortSignal.timeout(9000), cache: "no-store" });
+      const txt = await r.text();
+      return [k, { status: r.status, ms: Date.now() - t0, len: txt.length, head: txt.slice(0, 160) }];
+    } catch (e) {
+      const err = e as Error & { cause?: { code?: string } };
+      return [k, { status: 0, ms: Date.now() - t0, error: err.cause?.code || err.message }];
+    }
+  }));
+  return Response.json({ region: process.env.VERCEL_REGION ?? null, at: new Date().toISOString(), probes: Object.fromEntries(out) });
+}
