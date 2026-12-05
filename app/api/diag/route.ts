@@ -37,6 +37,21 @@ export async function GET(req: Request) {
     const res = await Promise.all(ranges.map((r) => cnbc(sym, r).catch((e) => ({ error: String(e) }))));
     return Response.json(Object.fromEntries(ranges.map((r, i) => [r, res[i]])));
   }
+  if (sp.get("macro")) {
+    const t: Record<string, unknown> = {};
+    const tries: [string, string, RequestInit][] = [
+      ["fredNoUA", "https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE", {}],
+      ["fredCurl", "https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE", { headers: { "User-Agent": "curl/8.5.0", Accept: "*/*" } }],
+      ["fredTxt", "https://fred.stlouisfed.org/data/UNRATE.txt", { headers: { "User-Agent": UA } }],
+      ["blsV1", "https://api.bls.gov/publicAPI/v1/timeseries/data/LNS14000000", { headers: { "User-Agent": UA } }],
+      ["blsV2", "https://api.bls.gov/publicAPI/v2/timeseries/data/LNS14000000", { headers: { "User-Agent": UA } }],
+    ];
+    for (const [k, u, init] of tries) {
+      try { const r = await fetch(u, { ...init, cache: "no-store", signal: AbortSignal.timeout(9000) }); const x = await r.text(); t[k] = { status: r.status, head: x.slice(0, 200) }; }
+      catch (e) { const err = e as Error & { cause?: { code?: string } }; t[k] = { error: err.cause?.code || err.message }; }
+    }
+    return Response.json(t);
+  }
   if (sp.get("cboe")) {
     const out: Record<string, unknown> = {};
     for (const [k, h] of Object.entries<Record<string, string>>({ plain: {}, ref: { Referer: "https://www.cboe.com/", Origin: "https://www.cboe.com", Accept: "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9" } })) {
