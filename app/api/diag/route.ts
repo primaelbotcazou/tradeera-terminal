@@ -19,8 +19,32 @@ const PROBES: Record<string, string> = {
   cftc: "https://publicreporting.cftc.gov/resource/6dca-aqww.json?$limit=1",
   ff: "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
   trump: "https://trumpstruth.org/feed",
+  fredAlt: "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PAYEMS&cosd=2020-01-01",
+  dbn: "https://api.db.nomics.world/v22/series/BLS/cu/CUSR0000SA0?observations=1&format=json",
+  cboeSpx: "https://cdn.cboe.com/api/global/delayed_quotes/options/_SPX.json",
 };
-export async function GET() {
+async function cnbc(sym: string, range: string) {
+  const r = await fetch(`https://ts-api.cnbc.com/harmony/app/charts/${range}.json?symbol=${encodeURIComponent(sym)}`, { headers: { "User-Agent": UA }, cache: "no-store" });
+  const d = await r.json();
+  const b = d.barData?.priceBars ?? [];
+  return { status: r.status, n: b.length, first: b[0]?.tradeTime, second: b[1]?.tradeTime, last: b.at(-1)?.tradeTime, lastClose: b.at(-1)?.close, keys: Object.keys(d.barData ?? {}) };
+}
+export async function GET(req: Request) {
+  const sp = new URL(req.url).searchParams;
+  if (sp.get("cnbc")) {
+    const sym = sp.get("cnbc")!;
+    const ranges = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "5Y", "ALL"];
+    const res = await Promise.all(ranges.map((r) => cnbc(sym, r).catch((e) => ({ error: String(e) }))));
+    return Response.json(Object.fromEntries(ranges.map((r, i) => [r, res[i]])));
+  }
+  if (sp.get("cboe")) {
+    const out: Record<string, unknown> = {};
+    for (const [k, h] of Object.entries<Record<string, string>>({ plain: {}, ref: { Referer: "https://www.cboe.com/", Origin: "https://www.cboe.com", Accept: "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9" } })) {
+      const r = await fetch("https://cdn.cboe.com/api/global/delayed_quotes/options/SPY.json", { headers: { "User-Agent": UA, ...h }, cache: "no-store" });
+      out[k] = r.status;
+    }
+    return Response.json(out);
+  }
   const out = await Promise.all(Object.entries(PROBES).map(async ([k, url]) => {
     const t0 = Date.now();
     try {
