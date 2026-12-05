@@ -103,7 +103,7 @@ async function fromCnbc(symbol: string, iv: Interval): Promise<Series> {
   if (iv === "1m") cs = await cnbcBars(s, "1D", ttl);
   else if (iv === "5m") cs = await cnbcBars(s, "5D", ttl);
   else if (MIN[iv] < 1440) cs = aggregate(await cnbcBars(s, "5D", ttl), MIN[iv]);
-  else if (iv === "1d") cs = await cnbcBars(s, "6M", ttl); // ~3 ans de journalier
+  else if (iv === "1d") cs = await cnbcBars(s, "1Y", ttl); // ~2 ans de journalier, à jour
   else if (iv === "1wk") cs = await cnbcBars(s, "5Y", ttl); // ~10 ans d'hebdo
   else cs = monthly(await cnbcBars(s, "5Y", ttl));
   return finish(symbol, cs, "CNBC");
@@ -232,6 +232,12 @@ export async function getQuotes(symbols: string[]): Promise<Record<string, Quote
       }
     }
     if (price == null || !isFinite(price)) return;
+    // Variation nulle (ex. forex le week-end chez CNBC) : clôture de la veille depuis le journalier
+    if (!prev || Math.abs(price - prev) < 1e-12) {
+      const daily = await getSeries(s, "1d").catch(() => null);
+      const cs = daily?.candles ?? [];
+      if (cs.length >= 2) prev = Math.abs(cs.at(-1)!.close - price) / price < 0.002 ? cs.at(-2)!.close : cs.at(-1)!.close;
+    }
     prev = prev || price;
     res[s] = { symbol: s, price, change: price - prev, changePct: prev ? ((price - prev) / prev) * 100 : 0, spark };
   }));
