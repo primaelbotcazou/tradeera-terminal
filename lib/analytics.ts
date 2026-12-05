@@ -1,6 +1,6 @@
 import { cached } from "./http";
 import { INSTRUMENTS, BY_ID, type Instrument } from "./instruments";
-import { getSeries, getSpark, type Candle } from "./sources/yahoo";
+import { getSeries, getSpark, type Candle } from "./sources/prices";
 
 export interface HeatCell { id: string; name: string; cls: Instrument["cls"]; price: number; d1: number; w1: number; m1: number; m3: number; ytd: number; spark: number[] }
 
@@ -62,7 +62,7 @@ export async function getSeasonality(id: string, nYears = 15): Promise<Seasonali
   const ins = BY_ID[id];
   if (!ins) throw new Error(`Instrument inconnu : ${id}`);
   return cached(`season:${id}:${nYears}`, 3600 * 6, async () => {
-    const s = await getSeries(ins.yahoo, "1d", "max");
+    const s = await getSeries(ins.yahoo, "1wk");
     const thisYear = new Date().getUTCFullYear();
     const byYear = new Map<number, Candle[]>();
     for (const c of s.candles) {

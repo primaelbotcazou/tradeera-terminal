@@ -52,9 +52,19 @@ export async function GET(req: Request) {
     }
     return Response.json(t);
   }
+  if (sp.get("check")) {
+    const { getSeries, getQuotes } = await import("@/lib/sources/prices");
+    const { INSTRUMENTS } = await import("@/lib/instruments");
+    const ivs = ["5m", "60m", "1d", "1wk"] as const;
+    const q = await getQuotes(INSTRUMENTS.map((i) => i.yahoo)).catch((e) => ({ err: String(e) }));
+    const rows = await Promise.all(INSTRUMENTS.map(async (i) => [i.id, Object.fromEntries(await Promise.all(ivs.map(async (iv) => {
+      try { const s = await getSeries(i.yahoo, iv); return [iv, `${s.source} ${s.candles.length} ${s.price}`]; } catch (e) { return [iv, "ERR " + (e as Error).message.slice(0, 80)]; }
+    })))]));
+    return Response.json({ quotes: Object.fromEntries(Object.entries(q).map(([k, v]) => [k, typeof v === "string" ? v : (v as { price: number; changePct: number }).price + " " + (v as { changePct: number }).changePct.toFixed(2) + "%"])), series: Object.fromEntries(rows) });
+  }
   if (sp.get("cboe")) {
     const out: Record<string, unknown> = {};
-    for (const [k, h] of Object.entries<Record<string, string>>({ plain: {}, ref: { Referer: "https://www.cboe.com/", Origin: "https://www.cboe.com", Accept: "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9" } })) {
+    for (const [k, h] of Object.entries<Record<string, string>>({ plain: {}, lang: { Accept: "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9" } })) {
       const r = await fetch("https://cdn.cboe.com/api/global/delayed_quotes/options/SPY.json", { headers: { "User-Agent": UA, ...h }, cache: "no-store" });
       out[k] = r.status;
     }

@@ -1,0 +1,33 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { ACCESS_COOKIE, isModuleOpen } from "@/lib/modules";
+
+// Clé du lien d'accès à la version complète (remplaçable par OLIN_ACCESS_KEY dans Vercel)
+const ACCESS_KEY = process.env.OLIN_ACCESS_KEY || "0pPTwwysXt5Z";
+
+const PAGES = ["/", "/chart", "/cot", "/macro", "/trump", "/calendar", "/heatmap", "/seasonality", "/options", "/copier"];
+
+export function middleware(req: NextRequest) {
+  const url = req.nextUrl;
+  const acces = url.searchParams.get("acces");
+  // Lien d'accès : active (ou retire avec ?acces=off) la version complète dans ce navigateur
+  if (acces !== null) {
+    const clean = url.clone();
+    clean.searchParams.delete("acces");
+    const res = NextResponse.redirect(clean);
+    if (acces === ACCESS_KEY) res.cookies.set(ACCESS_COOKIE, "full", { maxAge: 60 * 60 * 24 * 365, path: "/", sameSite: "lax", secure: true });
+    else res.cookies.delete(ACCESS_COOKIE);
+    return res;
+  }
+  const full = req.cookies.get(ACCESS_COOKIE)?.value === "full";
+  const path = url.pathname.replace(process.env.NEXT_PUBLIC_BASE_PATH || "", "") || "/";
+  const page = PAGES.find((p) => (p === "/" ? path === "/" : path === p || path.startsWith(p + "/")));
+  if (page && !isModuleOpen(page, full)) {
+    const to = url.clone();
+    to.pathname = (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/bientot";
+    to.searchParams.set("m", page);
+    return NextResponse.rewrite(to);
+  }
+  return NextResponse.next();
+}
+
+export const config = { matcher: ["/((?!api|_next|.*\\..*).*)"] };

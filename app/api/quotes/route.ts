@@ -1,5 +1,5 @@
 import { BY_ID, TICKER_IDS } from "@/lib/instruments";
-import { getQuotes } from "@/lib/sources/yahoo";
+import { getQuotes } from "@/lib/sources/prices";
 import { json, jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";

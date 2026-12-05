@@ -94,7 +94,7 @@ const BN_IV: Record<number, string> = { 1: "1m", 5: "5m", 15: "15m", 30: "30m", 
 async function binanceKlines(symbol: string, min: number): Promise<OHLCV[]> {
   const iv = BN_IV[min];
   if (!iv) throw new Error("intervalle non servi");
-  const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${iv}&limit=1000`, { signal: AbortSignal.timeout(10_000) });
+  const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=${iv}&limit=1000`, { signal: AbortSignal.timeout(10_000) });
   if (!r.ok) throw new Error(`Binance ${r.status}`);
   const rows = (await r.json()) as [number, string, string, string, string, string][];
   return rows.map((k) => ({ time: k[0], open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));

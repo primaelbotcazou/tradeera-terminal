@@ -5,6 +5,7 @@ import clsx from "clsx";
 import { useEffect, useState, type ReactNode } from "react";
 import TickerTape from "./TickerTape";
 import AlertCenter from "@/components/AlertCenter";
+import { ACCESS_COOKIE, isModuleOpen } from "@/lib/modules";
 import CommandPalette from "./CommandPalette";
 
 const NAV = [
@@ -70,6 +71,10 @@ export default function Shell({ children }: { children: ReactNode }) {
     img.onload = () => setLogo(src);
     img.src = src;
   }, []);
+  // Version présentation : seuls les modules ouverts apparaissent dans la navigation
+  const [full, setFull] = useState(true);
+  useEffect(() => { setFull(document.cookie.split("; ").includes(`${ACCESS_COOKIE}=full`)); }, [path]);
+  const nav = NAV.filter((n) => isModuleOpen(n.href, full));
   const current = NAV.find((n) => (n.href === "/" ? path === "/" : path.startsWith(n.href)));
   return (
     <div className="flex min-h-screen">
@@ -90,7 +95,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         </div>
         <nav className="flex-1 space-y-0.5 p-3">
           <p className="px-3 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-mute">Modules</p>
-          {NAV.map((n) => {
+          {nav.map((n) => {
             const active = n === current;
             return (
               <Link key={n.href} href={n.href} onClick={() => setOpen(false)}
@@ -119,21 +124,21 @@ export default function Shell({ children }: { children: ReactNode }) {
             <button className="rounded-md p-1.5 text-dim hover:bg-panel-2 lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
             </button>
-            <h1 className="font-display text-[24px] leading-none text-white">{current?.label}</h1>
+            <h1 className="font-display text-[24px] leading-none text-white">{current && isModuleOpen(current.href, full) ? current.label : "Olin Terminal"}</h1>
             <button onClick={() => window.dispatchEvent(new Event("open-palette"))}
               className="ml-4 hidden items-center gap-2 rounded-lg border border-line bg-panel-2/70 px-3 py-1.5 text-[12px] text-mute transition hover:border-line-2 hover:text-dim md:flex">
               <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
               Rechercher<span className="ml-6 flex gap-0.5"><kbd>⌘</kbd><kbd>K</kbd></span>
             </button>
-            <div className="ml-auto flex items-center gap-3"><Sessions /><AlertCenter /></div>
+            <div className="ml-auto flex items-center gap-3"><Sessions />{full && <AlertCenter />}</div>
           </div>
-          <TickerTape />
+          {full && <TickerTape />}
         </header>
         <main className="flex-1 p-4 pb-24 lg:p-6 lg:pb-6">{children}</main>
         {/* Mobile : navigation basse façon application */}
         <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/90 backdrop-blur-xl lg:hidden">
-          <div className="grid grid-cols-5">
-            {MOBILE_NAV.map((href) => {
+          <div className="flex [&>*]:flex-1">
+            {MOBILE_NAV.filter((h) => isModuleOpen(h, full)).map((href) => {
               const n = NAV.find((x) => x.href === href)!;
               const active = n === current;
               return (
@@ -153,7 +158,7 @@ export default function Shell({ children }: { children: ReactNode }) {
             </button>
           </div>
         </nav>
-        <CommandPalette nav={NAV} />
+        <CommandPalette nav={nav} />
       </div>
     </div>
   );

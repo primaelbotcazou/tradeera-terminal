@@ -62,6 +62,52 @@ async function fromCsv(series: string): Promise<Obs[]> {
     .map(([d, v]) => ({ date: d, value: Number(v) }));
 }
 
+// Secours sans clé : BLS (API publique officielle) et DBnomics (miroir BEA / Fed).
+const ALT: Record<string, { bls?: string; dbn?: string; ceil25?: boolean }> = {
+  CPIAUCSL: { bls: "CUSR0000SA0" },
+  PAYEMS: { bls: "CES0000000001" },
+  UNRATE: { bls: "LNS14000000" },
+  PCEPILFE: { dbn: "BEA/NIPA-T20804/DPCCRG-M" },
+  A191RL1Q225SBEA: { dbn: "BEA/NIPA-T10101/A191RL-Q" },
+  DFEDTARU: { dbn: "FED/H15/RIFSPFF_N.M", ceil25: true }, // taux effectif arrondi au quart de point supérieur ≈ borne haute
+};
+let blsBatch: Promise<Record<string, Obs[]>> | null = null;
+async function blsAll(): Promise<Record<string, Obs[]>> {
+  // Une seule requête pour toutes les séries BLS (limite quotidienne de l'API publique)
+  return cached("bls:all", 3600 * 6, async () => {
+    const ids = Object.values(ALT).flatMap((a) => (a.bls ? [a.bls] : []));
+    const y = new Date().getUTCFullYear();
+    const res = await fetch("https://api.bls.gov/publicAPI/v2/timeseries/data/", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seriesid: ids, startyear: String(y - 9), endyear: String(y) }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const d = (await res.json()) as { status: string; message?: string[]; Results?: { series: { seriesID: string; data: { year: string; period: string; value: string }[] }[] } };
+    if (d.status !== "REQUEST_SUCCEEDED" || !d.Results) throw new Error(`BLS : ${d.message?.[0] ?? d.status}`);
+    return Object.fromEntries(d.Results.series.map((sr) => [sr.seriesID, sr.data
+      .filter((o) => /^M\d\d$/.test(o.period) && o.period !== "M13" && o.value !== "-")
+      .map((o) => ({ date: `${o.year}-${o.period.slice(1)}-01`, value: Number(o.value) }))
+      .sort((a, b) => a.date.localeCompare(b.date))]));
+  });
+}
+async function fromAlt(series: string): Promise<Obs[]> {
+  const a = ALT[series];
+  if (!a) throw new Error("pas de source de secours");
+  if (a.bls) {
+    blsBatch ??= blsAll().finally(() => { setTimeout(() => (blsBatch = null), 60_000); });
+    const all = await blsBatch;
+    if (!all[a.bls]?.length) throw new Error("BLS : série vide");
+    return all[a.bls];
+  }
+  const d = await fetchJson<{ series: { docs: { period: string[]; value: (number | string)[] }[] } }>(`https://api.db.nomics.world/v22/series/${a.dbn}?observations=1&format=json`, 3600 * 6, 15000);
+  const doc = d.series.docs[0];
+  return doc.period.map((p, i) => {
+    const date = /Q\d$/.test(p) ? `${p.slice(0, 4)}-${String((+p.slice(-1) - 1) * 3 + 1).padStart(2, "0")}-01` : p.length === 7 ? `${p}-01` : p;
+    const v = Number(doc.value[i]);
+    return { date, value: a.ceil25 ? Math.ceil(v * 4 - 1e-9) / 4 : v };
+  }).filter((o) => o.date >= START && isFinite(o.value));
+}
+
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 function weekday(d: Date) {
   const x = new Date(d);
@@ -166,9 +212,9 @@ export async function getMacro(): Promise<{ releases: MacroRelease[]; exact: boo
         const exact = Boolean(key) && s.kind !== "FED";
         const obs = key
           ? s.kind === "FED"
-            ? await fromApiLatest(s.series, key).catch(() => fromCsv(s.series))
-            : await fromApi(s.series, key).catch(() => fromCsv(s.series))
-          : await fromCsv(s.series);
+            ? await fromApiLatest(s.series, key).catch(() => fromCsv(s.series)).catch(() => fromAlt(s.series))
+            : await fromApi(s.series, key).catch(() => fromCsv(s.series)).catch(() => fromAlt(s.series))
+          : await fromCsv(s.series).catch(() => fromAlt(s.series));
         return buildReleases(s, obs, exact && obs.some((o) => o.released));
       }),
     );
