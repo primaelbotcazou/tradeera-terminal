@@ -29,7 +29,13 @@ export default function TrumpPage() {
 
   const markers = useMemo<ChartMarker[]>(() => (data?.items || []).filter((i) => i.score >= 25).map((i) => ({
     id: i.id, time: Math.floor(new Date(i.date).getTime() / 1000), position: "aboveBar", shape: "circle",
-    color: sel?.id === i.id ? "#ffffff" : i.score >= 50 ? "#f2475e" : "#e8b64c", text: i.kind === "post" ? "T" : "", size: sel?.id === i.id ? 2 : 1,
+    color: i.score >= 50 ? "#f2475e" : "#e8b64c",
+    // Pastille : T = post de Trump, A = actualité ; info-bulle avec l'heure et le titre
+    badge: {
+      label: i.kind === "post" ? "T" : "A",
+      title: `${new Date(i.date).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })} · ${i.title.slice(0, 120)}`,
+      active: sel?.id === i.id,
+    },
   })), [data, sel]);
 
   const risk = useMemo(() => {
@@ -52,7 +58,14 @@ export default function TrumpPage() {
     const p0 = at(t);
     if (p0 == null) return null;
     const lastT = candles.at(-1)!.time;
-    const mv = (h: number) => (t + h * 3600 <= lastT ? ((at(t + h * 3600)! - p0) / p0) * 100 : null);
+    // Horizon pas encore atteint : on affiche le temps restant plutôt qu'un tiret
+    const mv = (h: number): number | string | null => {
+      const target = t + h * 3600;
+      if (target <= lastT) return ((at(target)! - p0) / p0) * 100;
+      const left = target - Date.now() / 1000;
+      if (left > 0) return left >= 3600 ? `dans ${Math.ceil(left / 3600)} h` : `dans ${Math.ceil(left / 60)} min`;
+      return "marché fermé";
+    };
     return { h1: mv(1), h4: mv(4), d1: mv(24), now: ((candles.at(-1)!.close - p0) / p0) * 100 };
   }, [sel, candles]);
 
@@ -100,11 +113,16 @@ export default function TrumpPage() {
           <Panel title="Réaction du marché" subtitle={sel ? `${ins.name} après l'élément sélectionné` : "Sélectionnez un élément du fil"}>
             {sel && reaction ? (
               <div className="grid grid-cols-2 gap-2">
-                {[["+1 h", reaction.h1], ["+4 h", reaction.h4], ["+24 h", reaction.d1], ["Depuis", reaction.now]].map(([l, v]) => (
-                  <div key={l as string} className="rounded-lg bg-panel-2 p-2"><p className="text-[10px] text-mute">{l}</p><p className={clsx("num text-base font-bold", tone(v as number | null))}>{v == null ? "—" : fmtPct(v as number)}</p></div>
+                {([["+1 h", reaction.h1], ["+4 h", reaction.h4], ["+24 h", reaction.d1], ["Depuis", reaction.now]] as [string, number | string | null][]).map(([l, v]) => (
+                  <div key={l} className="rounded-lg bg-panel-2 p-2">
+                    <p className="text-[10px] text-mute">{l}</p>
+                    {typeof v === "string" ? (
+                      <p className="flex items-center gap-1 pt-1 text-[11.5px] font-semibold text-gold"><span className="live-dot h-1.5 w-1.5 rounded-full bg-gold" />{v}</p>
+                    ) : <p className={clsx("num text-base font-bold", tone(v))}>{v == null ? "—" : fmtPct(v)}</p>}
+                  </div>
                 ))}
               </div>
-            ) : <p className="text-xs text-mute">{sel ? "Élément hors de la période du graphique." : "Le graphique marque chaque élément à impact modéré (jaune) ou élevé (rouge). T = post de Trump."}</p>}
+            ) : <p className="text-xs text-mute">{sel ? "Élément hors de la période du graphique." : "Le graphique marque chaque élément à impact modéré (jaune) ou élevé (rouge). T = post de Trump, A = actualité."}</p>}
           </Panel>
         </div>
 

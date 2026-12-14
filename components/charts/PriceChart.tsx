@@ -1,14 +1,20 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createChart, createSeriesMarkers, CandlestickSeries, HistogramSeries, LineSeries, CrosshairMode, ColorType,
   type IChartApi, type ISeriesApi, type UTCTimestamp, type SeriesMarker, type Time, type ISeriesMarkersPluginApi,
 } from "lightweight-charts";
 
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume?: number }
-export interface ChartMarker { time: number; position: "aboveBar" | "belowBar" | "inBar"; color: string; shape: "circle" | "square" | "arrowUp" | "arrowDown"; text?: string; id?: string; size?: number }
+export interface ChartMarker {
+  time: number; position: "aboveBar" | "belowBar" | "inBar"; color: string; shape: "circle" | "square" | "arrowUp" | "arrowDown"; text?: string; id?: string; size?: number;
+  /** Style « pastille » (rendu HTML au-dessus de la bougie) : libellé court, info-bulle et état sélectionné */
+  badge?: { label: string; title?: string; active?: boolean };
+}
 
-const C = { up: "#1fcf8a", down: "#f2475e", grid: "#0f151f", text: "#6b778a", line: "#1a2230" };
+const C = { up: "#1fcf8a", down: "#f2475e", grid: "rgba(120,161,245,.06)", text: "#6b778a", line: "#1a2230" };
+
+type BadgePos = { id: string; x: number; y: number; top: number; m: ChartMarker };
 
 const fmtTime = (t: number, intraday: boolean) => {
   const d = new Date(t * 1000);
@@ -40,6 +46,33 @@ export default function PriceChart({
   const lastBar = useRef<Candle | null>(null);
   const clickCb = useRef(onMarkerClick);
   clickCb.current = onMarkerClick;
+  const shown = useRef<Candle[]>([]);
+  const markersRef = useRef(markers);
+  markersRef.current = markers;
+  const [badges, setBadges] = useState<BadgePos[]>([]);
+
+  // Position des pastilles à l'écran (recalculée au zoom, au défilement et au redimensionnement)
+  const layoutBadges = useCallback(() => {
+    const c = chart.current, s = main.current, bars = shown.current;
+    const list = markersRef.current.filter((m) => m.badge);
+    if (!c || !s || !bars.length || !list.length) { setBadges((b) => (b.length ? [] : b)); return; }
+    const times = bars.map((b) => b.time);
+    const snapIdx = (t: number) => { let lo = 0, hi = times.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (times[m] <= t) lo = m; else hi = m - 1; } return lo; };
+    const out: BadgePos[] = [];
+    const sorted = [...list].sort((a, b) => a.time - b.time || Number(!!a.badge?.active) - Number(!!b.badge?.active));
+    for (const m of sorted) {
+      if (m.time < times[0] || m.time > times[times.length - 1] + 86400 * 3) continue;
+      const bar = bars[snapIdx(m.time)];
+      const x = c.timeScale().timeToCoordinate(bar.time as UTCTimestamp);
+      const y = s.priceToCoordinate(bar.high);
+      if (x == null || y == null) continue;
+      // Pastilles proches : on les empile pour qu'elles ne se chevauchent pas
+      const near = out.filter((o) => Math.abs(o.x - x) < 16).length;
+      const top = Math.max(4, y - 34 - near * 22);
+      out.push({ id: m.id || String(m.time), x, y, top, m });
+    }
+    setBadges(out);
+  }, []);
 
   // Création du graphique
   useEffect(() => {
@@ -47,17 +80,24 @@ export default function PriceChart({
     const c = createChart(el.current, {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: C.text, fontFamily: "JetBrains Mono Variable, monospace", fontSize: 10, attributionLogo: false },
-      grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
-      crosshair: { mode: CrosshairMode.Normal, vertLine: { color: "#3a475c", labelBackgroundColor: "#1a2230" }, horzLine: { color: "#3a475c", labelBackgroundColor: "#1a2230" } },
-      rightPriceScale: { borderColor: C.line, scaleMargins: { top: 0.08, bottom: showVolume ? 0.22 : 0.06 } },
-      timeScale: { borderColor: C.line, timeVisible: intraday, secondsVisible: false, rightOffset: 6, barSpacing: 7 },
+      grid: { vertLines: { visible: false }, horzLines: { color: C.grid } },
+      crosshair: {
+        mode: CrosshairMode.Magnet,
+        vertLine: { color: "rgba(120,161,245,.35)", width: 1, style: 3, labelBackgroundColor: "#1b2350" },
+        horzLine: { color: "rgba(120,161,245,.35)", width: 1, style: 3, labelBackgroundColor: "#1b2350" },
+      },
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: showVolume ? 0.2 : 0.06 } },
+      timeScale: { borderVisible: false, timeVisible: intraday, secondsVisible: false, rightOffset: 8, barSpacing: 9, minBarSpacing: 3 },
       localization: { locale: "fr-FR", timeFormatter: (t: Time) => fmtTime(t as number, intraday), priceFormatter: (p: number) => p.toFixed(digits) },
     });
     chart.current = c;
     main.current = line
       ? c.addSeries(LineSeries, { color: "#e8b64c", lineWidth: 2, priceLineColor: "#e8b64c" })
       : c.addSeries(CandlestickSeries, {
-          upColor: C.up, downColor: C.down, borderUpColor: C.up, borderDownColor: C.down, wickUpColor: C.up, wickDownColor: C.down,
+          // Corps pleins et francs, mèches plus discrètes : rendu type terminal pro
+          upColor: C.up, downColor: C.down, borderUpColor: C.up, borderDownColor: C.down,
+          wickUpColor: "rgba(31,207,138,.75)", wickDownColor: "rgba(242,71,94,.75)",
+          priceLineStyle: 2, priceLineWidth: 1,
           priceFormat: { type: "price", precision: digits, minMove: 1 / 10 ** digits },
         });
     if (showVolume) {
@@ -66,22 +106,31 @@ export default function PriceChart({
     }
     ma.current = c.addSeries(LineSeries, { color: "rgba(76,141,255,.8)", lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
     mk.current = createSeriesMarkers(main.current as ISeriesApi<"Candlestick">, []);
+    c.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(layoutBadges));
+    const ro = new ResizeObserver(() => requestAnimationFrame(layoutBadges));
+    ro.observe(el.current);
     c.subscribeClick((p) => {
       const id = p.hoveredObjectId;
       if (id && clickCb.current) clickCb.current(String(id));
     });
-    return () => { c.remove(); chart.current = null; };
-  }, [digits, intraday, line, showVolume]);
+    return () => { ro.disconnect(); c.remove(); chart.current = null; };
+  }, [digits, intraday, line, showVolume, layoutBadges]);
 
   // Données
   useEffect(() => {
     if (!main.current || !candles.length) return;
-    const data = candles.map((c) => ({ ...c, time: c.time as UTCTimestamp }));
+    // En intraday, les barres « plates » (marché fermé, O = H = B = C) font des tirets parasites : on les retire
+    const src = intraday ? candles.filter((c, i) => i === candles.length - 1 || !(c.open === c.high && c.high === c.low && c.low === c.close)) : candles;
+    const data = src.map((c) => ({ ...c, time: c.time as UTCTimestamp }));
+    shown.current = src;
+    const hasVol = data.some((d) => (d.volume || 0) > 0);
+    chart.current?.priceScale("right").applyOptions({ scaleMargins: { top: 0.14, bottom: showVolume && hasVol ? 0.2 : 0.06 } });
     if (line) (main.current as ISeriesApi<"Line">).setData(data.map((d) => ({ time: d.time, value: d.close })));
     else (main.current as ISeriesApi<"Candlestick">).setData(data);
     vol.current?.setData(data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? "rgba(31,207,138,.28)" : "rgba(242,71,94,.28)" })));
     lastBar.current = { ...candles[candles.length - 1] };
-  }, [candles, line]);
+    layoutBadges();
+  }, [candles, line, intraday, showVolume]);
 
   useEffect(() => {
     ma.current?.setData((overlay || []).map((o) => ({ time: o.time as UTCTimestamp, value: o.value })));
@@ -90,17 +139,19 @@ export default function PriceChart({
   useEffect(() => {
     if (!mk.current) return;
     // Les marqueurs doivent tomber sur une bougie existante : on les recale sur la bougie qui contient l'instant
-    const sorted = candles.map((c) => c.time);
+    const sorted = shown.current.map((c) => c.time);
     const snap = (t: number) => {
       let lo = 0, hi = sorted.length - 1;
       while (lo < hi) { const m = (lo + hi + 1) >> 1; if (sorted[m] <= t) lo = m; else hi = m - 1; }
       return sorted[lo];
     };
     const ms = markers
+      .filter((m) => !m.badge)
       .filter((m) => sorted.length && m.time >= sorted[0] && m.time <= sorted[sorted.length - 1] + 86400 * 3)
       .map((m) => ({ ...m, time: snap(m.time) as UTCTimestamp }))
       .sort((a, b) => a.time - b.time) as SeriesMarker<Time>[];
     mk.current.setMarkers(ms);
+    layoutBadges();
   }, [markers, candles]);
 
   // Mise à jour temps réel de la dernière bougie
@@ -113,5 +164,30 @@ export default function PriceChart({
     else (main.current as ISeriesApi<"Candlestick">).update({ ...bar, time: bar.time as UTCTimestamp });
   }, [live, line]);
 
-  return <div ref={el} style={{ height }} className="w-full" />;
+  return (
+    <div className="relative w-full" style={{ height }}>
+      <div ref={el} className="absolute inset-0" />
+      {/* Pastilles HTML : tige pointillée jusqu'au plus haut de la bougie + pastille cliquable */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {badges.map((b) => {
+          const active = b.m.badge?.active;
+          return (
+            <div key={b.id} className="absolute" style={{ left: b.x, top: b.top, transform: "translateX(-50%)" }}>
+              <div className="absolute left-1/2 top-full w-px -translate-x-1/2" style={{ height: Math.max(0, b.y - b.top - (active ? 24 : 19) - 3), background: `linear-gradient(${b.m.color}, transparent)`, opacity: active ? 0.9 : 0.5 }} />
+              <button
+                title={b.m.badge?.title}
+                onClick={() => b.m.id && clickCb.current?.(b.m.id)}
+                className="pointer-events-auto grid place-items-center rounded-full font-display leading-none text-white transition-transform hover:scale-110"
+                style={{
+                  width: active ? 24 : 19, height: active ? 24 : 19, fontSize: active ? 13 : 11,
+                  background: `radial-gradient(circle at 35% 30%, ${b.m.color}, ${b.m.color}cc 60%, ${b.m.color}88)`,
+                  boxShadow: `0 0 0 2px #05071c, 0 0 ${active ? 18 : 10}px ${b.m.color}${active ? "" : "99"}`,
+                }}
+              >{b.m.badge?.label}</button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
