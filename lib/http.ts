@@ -20,12 +20,12 @@ export async function cached<T>(key: string, ttlSec: number, fn: () => Promise<T
   }
 }
 
-export async function fetchText(url: string, revalidate = 60, timeoutMs = 12000): Promise<string> {
+export async function fetchText(url: string, revalidate = 60, timeoutMs = 12000, headers: Record<string, string> = {}): Promise<string> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
-      headers: { "User-Agent": UA, Accept: "*/*" },
+      headers: { "User-Agent": UA, Accept: "*/*", ...headers },
       signal: ctrl.signal,
       next: { revalidate },
     });

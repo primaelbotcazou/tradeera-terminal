@@ -5,6 +5,7 @@ import { useApi } from "@/lib/useApi";
 import { Panel, Segmented, Badge, Skeleton, ErrorState, Gauge } from "@/components/ui";
 import PriceChart, { type ChartMarker, type Candle } from "@/components/charts/PriceChart";
 import AssetPicker from "@/components/widgets/AssetPicker";
+import MacroWorld from "@/components/widgets/MacroWorld";
 import { BY_ID } from "@/lib/instruments";
 import { fmtNum, fmtPct, tone, countdown } from "@/lib/format";
 
@@ -27,6 +28,19 @@ const toneLabel = { hawkish: "Soutien USD", dovish: "Pression USD", neutral: "Ne
 const toneBadge = { hawkish: "up", dovish: "down", neutral: "neutral" } as const;
 
 export default function MacroPage() {
+  const [view, setView] = useState<"world" | "us">("world");
+  return (
+    <div className="space-y-4 fade-in">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented value={view} onChange={setView} options={[{ value: "world", label: "Par pays (G10)" }, { value: "us", label: "Publications US sur le graphique" }]} />
+        <p className="text-[11px] text-mute">Inflation, emploi, croissance et banques centrales des 8 devises majeures</p>
+      </div>
+      {view === "world" ? <MacroWorld /> : <MacroUS />}
+    </div>
+  );
+}
+
+function MacroUS() {
   const [asset, setAsset] = useState("XAUUSD");
   const [active, setActive] = useState<Set<Kind>>(new Set(["CPI", "NFP", "FED", "PCE", "GDP"]));
   const [selected, setSelected] = useState<Release | null>(null);

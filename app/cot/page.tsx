@@ -11,6 +11,7 @@ interface CotPoint { date: string; oi: number; specLong: number; specShort: numb
 interface Summary {
   market: { code: string; id: string; name: string; group: string };
   latest: CotPoint; weekChange: number; cotIndex: number; cotIndex26: number; commIndex: number; longPct: number; signal: string;
+  alerts: { kind: string; tone: "up" | "down" | "neutral"; text: string }[]; weekZ: number;
 }
 type Row = Summary & { spark: number[] };
 type Detail = Summary & { history: CotPoint[] };
@@ -22,6 +23,8 @@ const PRICE_MAP: Record<string, { id: string; inverse?: boolean }> = {
   SILVER: { id: "XAGUSD" }, COPPER: { id: "COPPER" }, WTI: { id: "WTI" }, NATGAS: { id: "NATGAS" }, ES: { id: "SPX" }, NQ: { id: "NDX" },
   YM: { id: "DJI" }, VIX: { id: "VIX" }, BTC: { id: "BTCUSD" }, ZN: { id: "US10Y", inverse: true }, ZB: { id: "US10Y", inverse: true },
 };
+
+const ALERT_LABEL: Record<string, string> = { extreme_long: "Extrême long", extreme_short: "Extrême short", divergence: "Divergence", flow: "Flux inhabituel", flip: "Bascule" };
 
 const GROUPS = ["Tous", "Devises", "Métaux", "Énergie", "Indices", "Taux", "Crypto", "Agricoles"] as const;
 
@@ -102,6 +105,34 @@ export default function CotPage() {
         </Panel>
       </div>
 
+      <Panel
+        title="Signaux de la semaine"
+        subtitle="Positionnements extrêmes, commerciaux à contre-courant, flux inhabituels et bascules, sur les 26 marchés suivis"
+        bodyClass="p-0"
+      >
+        {!data ? <Skeleton className="m-4 h-24" /> : (() => {
+          const list = data.flatMap((r) => (r.alerts || []).map((a) => ({ r, a })));
+          const order = ["extreme_long", "extreme_short", "divergence", "flip", "flow"];
+          list.sort((x, y) => order.indexOf(x.a.kind) - order.indexOf(y.a.kind));
+          return list.length ? (
+            <ul className="grid divide-line/60 md:grid-cols-2 xl:grid-cols-3">
+              {list.map(({ r, a }, i) => (
+                <li key={r.market.id + a.kind + i}>
+                  <button onClick={() => setSel(r.market.id)}
+                    className={clsx("flex h-full w-full items-start gap-3 border-b border-line/60 px-4 py-2.5 text-left transition-colors hover:bg-panel-2", sel === r.market.id && "bg-accent/[0.07]")}>
+                    <span className={clsx("mt-1 h-2 w-2 shrink-0 rounded-full", a.tone === "up" ? "bg-up shadow-[0_0_8px_var(--color-up)]" : a.tone === "down" ? "bg-down shadow-[0_0_8px_var(--color-down)]" : "bg-gold")} />
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-2"><span className="text-[12.5px] font-semibold">{r.market.name}</span><Badge tone={a.tone}>{ALERT_LABEL[a.kind] || a.kind}</Badge></span>
+                      <span className="mt-0.5 block text-[11px] leading-snug text-mute">{a.text}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="px-4 py-5 text-center text-xs text-mute">Aucun signal remarquable cette semaine : pas de positionnement extrême ni de flux inhabituel.</p>;
+        })()}
+      </Panel>
+
       <div className="grid gap-4 2xl:grid-cols-[1.15fr_1fr]">
         <Panel
           title="Positionnement des marchés"
@@ -170,7 +201,7 @@ function CotDetail({ id }: { id: string }) {
   const { data, error } = useApi<Detail>(`/api/cot?id=${id}`, 1800);
   const px = PRICE_MAP[id];
   const { data: price } = useApi<{ candles: { time: number; close: number }[] }>(px ? `/api/candles?id=${px.id}&interval=1wk&range=5y` : null, 3600);
-  const [range, setRange] = useState<"52" | "104" | "all">("104");
+  const [range, setRange] = useState<"52" | "104" | "156" | "all">("104");
 
   const hist = useMemo(() => {
     const h = data?.history || [];
@@ -236,7 +267,7 @@ function CotDetail({ id }: { id: string }) {
         halo={data.cotIndex >= 60 ? "up" : data.cotIndex <= 40 ? "down" : "electric"}
         title={<span className="flex items-center gap-2">{data.market.name} <Badge tone={signalTone(data.signal)}>{data.signal}</Badge></span>}
         subtitle={`Code CFTC ${data.market.code} · rapport du ${new Date(l.date).toLocaleDateString("fr-FR")}`}
-        right={<Segmented value={range} onChange={setRange} size="xs" options={[{ value: "52", label: "1 an" }, { value: "104", label: "2 ans" }, { value: "all", label: "3 ans" }]} />}
+        right={<Segmented value={range} onChange={setRange} size="xs" options={[{ value: "52", label: "1 an" }, { value: "104", label: "2 ans" }, { value: "156", label: "3 ans" }, { value: "all", label: "5 ans" }]} />}
       >
         <div className="grid grid-cols-3 gap-2 pb-2">
           <Gauge value={data.cotIndex} min={0} max={100} label="COT Index 3 ans" sub="Spéculateurs" size={130} />

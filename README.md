@@ -7,8 +7,8 @@ Terminal macro et positionnement pour Olinvest : thème sombre, données en dire
 | Page | Module | Données |
 |---|---|---|
 | `/` | Vue d'ensemble : cotations, graphique live, annonces, Trump, COT, force des devises | toutes |
-| `/cot` | **COT Positioning** : net spéculatifs / commerciaux / petits porteurs, COT Index 3 ans et 26 semaines, open interest, prix superposé, 26 marchés | CFTC (API publique, hebdo) |
-| `/macro` | **Macro Pulse** : bougies + publications US annotées (CPI, NFP, chômage, Core PCE, PIB, Fed), réaction du marché, Macro Score USD | FRED / ALFRED + Yahoo Finance |
+| `/cot` | **COT Positioning** : net spéculatifs / commerciaux / petits porteurs, COT Index 3 ans et 26 semaines, historique 5 ans, signaux de la semaine (extrêmes, commerciaux à contre-courant, flux inhabituels, bascules), open interest, prix superposé, 26 marchés | CFTC (API publique, hebdo) |
+| `/macro` | **Macro Pulse** : onglet « Par pays (G10) » avec inflation, chômage, PIB, taux court et 10 ans des 8 économies du G10, scores par thème, biais macro des paires ; onglet « Publications US » avec bougies annotées (CPI, NFP, chômage, Core PCE, PIB, Fed), réaction du marché, Macro Score USD | OCDE, Eurostat, BCE, BRI (DBnomics), FRED / BLS |
 | `/trump` | **Trump Monitor** : posts Truth Social + actus, score d'impact, thèmes, actifs touchés, marqueurs sur le graphique, réaction à +1h/+4h/+24h, agenda | trumpstruth.org (RSS), Google News, Factba.se |
 | `/calendar` | Calendrier éco (semaine en cours + suivante), filtres, compte à rebours | ForexFactory (flux public) |
 | `/heatmap` | Heatmap multi-actifs (1J/1S/1M/3M/YTD), force relative des devises, matrice | Yahoo Finance |

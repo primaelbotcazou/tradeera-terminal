@@ -64,14 +64,20 @@ export interface CotSummary {
   commIndex: number; // COT index des commerciaux (3 ans)
   longPct: number; // % de positions longues chez les spéculateurs
   signal: "Extrême long" | "Extrême short" | "Haussier" | "Baissier" | "Neutre";
+  alerts: CotAlert[]; // signaux remarquables de la semaine
+  weekZ: number; // variation hebdo en écarts-types (sur 3 ans)
   history: CotPoint[]; // du plus ancien au plus récent
 }
 
+export interface CotAlert { kind: "extreme_long" | "extreme_short" | "divergence" | "flow" | "flip"; tone: "up" | "down" | "neutral"; text: string }
+
 const n = (s: string) => Number(s) || 0;
+const WEEKS_3Y = 156;
 
 async function fetchAll(): Promise<Map<string, CotPoint[]>> {
   const codes = COT_MARKETS.map((m) => `'${m.code}'`).join(",");
-  const since = new Date(Date.now() - 3.2 * 365 * 864e5).toISOString().slice(0, 10);
+  // 5 ans d'historique pour les graphiques ; les indices COT restent calculés sur 3 ans
+  const since = new Date(Date.now() - 5.1 * 365 * 864e5).toISOString().slice(0, 10);
   const params = new URLSearchParams({
     $select: [
       "report_date_as_yyyy_mm_dd", "cftc_contract_market_code", "open_interest_all",
@@ -114,14 +120,32 @@ export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | 
   if (!history.length) return null;
   const latest = history.at(-1)!;
   const prev = history.at(-2);
-  const nets = history.map((h) => h.specNet);
+  const h3 = history.slice(-WEEKS_3Y);
+  const nets = h3.map((h) => h.specNet);
   const cotIndex = rangeIndex(nets, latest.specNet);
   const cotIndex26 = rangeIndex(nets.slice(-26), latest.specNet);
-  const commIndex = rangeIndex(history.map((h) => h.commNet), latest.commNet);
+  const commIndex = rangeIndex(h3.map((h) => h.commNet), latest.commNet);
   const longPct = (latest.specLong / Math.max(1, latest.specLong + latest.specShort)) * 100;
   const signal: CotSummary["signal"] =
     cotIndex >= 90 ? "Extrême long" : cotIndex <= 10 ? "Extrême short" : cotIndex >= 60 ? "Haussier" : cotIndex <= 40 ? "Baissier" : "Neutre";
-  return { market, latest, weekChange: prev ? latest.specNet - prev.specNet : 0, cotIndex, cotIndex26, commIndex, longPct, signal, history };
+  const weekChange = prev ? latest.specNet - prev.specNet : 0;
+  // Variation hebdo rapportée à la volatilité habituelle des variations (écart-type sur 3 ans)
+  const diffs = nets.slice(1).map((v, i) => v - nets[i]);
+  const mean = diffs.reduce((a, b) => a + b, 0) / Math.max(1, diffs.length);
+  const sd = Math.sqrt(diffs.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, diffs.length)) || 1;
+  const weekZ = (weekChange - mean) / sd;
+
+  const alerts: CotAlert[] = [];
+  if (cotIndex >= 90) alerts.push({ kind: "extreme_long", tone: "up", text: `Spéculateurs à ${Math.round(cotIndex)}/100 de leur fourchette 3 ans : extrême long, risque de retournement` });
+  if (cotIndex <= 10) alerts.push({ kind: "extreme_short", tone: "down", text: `Spéculateurs à ${Math.round(cotIndex)}/100 de leur fourchette 3 ans : extrême short, risque de rachat` });
+  if ((cotIndex >= 80 && commIndex <= 20) || (cotIndex <= 20 && commIndex >= 80))
+    alerts.push({ kind: "divergence", tone: commIndex >= 80 ? "up" : "down", text: `Commerciaux à contre-courant (index ${Math.round(commIndex)}) : signal de retournement ${commIndex >= 80 ? "haussier" : "baissier"} des couvertures` });
+  if (Math.abs(weekZ) >= 2)
+    alerts.push({ kind: "flow", tone: weekChange > 0 ? "up" : "down", text: `Mouvement inhabituel : ${weekChange > 0 ? "achats" : "ventes"} nets de ${Math.abs(weekChange).toLocaleString("fr-FR")} contrats (${weekZ > 0 ? "+" : ""}${weekZ.toFixed(1)} écarts-types)` });
+  if (prev && Math.sign(prev.specNet) !== Math.sign(latest.specNet) && latest.specNet !== 0)
+    alerts.push({ kind: "flip", tone: latest.specNet > 0 ? "up" : "down", text: `Bascule : les spéculateurs passent net ${latest.specNet > 0 ? "acheteurs" : "vendeurs"}` });
+
+  return { market, latest, weekChange, cotIndex, cotIndex26, commIndex, longPct, signal, alerts, weekZ, history };
 }
 
 export async function getCot(): Promise<CotSummary[]> {
