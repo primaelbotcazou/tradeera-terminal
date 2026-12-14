@@ -9,12 +9,12 @@ export interface Candle { time: number; open: number; high: number; low: number;
 export interface ChartMarker {
   time: number; position: "aboveBar" | "belowBar" | "inBar"; color: string; shape: "circle" | "square" | "arrowUp" | "arrowDown"; text?: string; id?: string; size?: number;
   /** Style « pastille » (rendu HTML au-dessus de la bougie) : libellé court, info-bulle et état sélectionné */
-  badge?: { label: string; title?: string; active?: boolean };
+  badge?: { label: string; title?: string; active?: boolean; weight?: number };
 }
 
 const C = { up: "#1fcf8a", down: "#f2475e", grid: "rgba(120,161,245,.06)", text: "#6b778a", line: "#1a2230" };
 
-type BadgePos = { id: string; x: number; y: number; top: number; m: ChartMarker };
+type BadgePos = { id: string; x: number; y: number; top: number; m: ChartMarker; count: number };
 
 const fmtTime = (t: number, intraday: boolean) => {
   const d = new Date(t * 1000);
@@ -58,20 +58,24 @@ export default function PriceChart({
     if (!c || !s || !bars.length || !list.length) { setBadges((b) => (b.length ? [] : b)); return; }
     const times = bars.map((b) => b.time);
     const snapIdx = (t: number) => { let lo = 0, hi = times.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (times[m] <= t) lo = m; else hi = m - 1; } return lo; };
-    const out: BadgePos[] = [];
-    const sorted = [...list].sort((a, b) => a.time - b.time || Number(!!a.badge?.active) - Number(!!b.badge?.active));
-    for (const m of sorted) {
+    // Regroupement : les éléments qui tombent à moins de 20 px l'un de l'autre forment une seule pastille
+    // (chiffre = nombre d'éléments, couleur et clic = le plus important, info-bulle = la liste)
+    const groups: { x: number; y: number; items: ChartMarker[] }[] = [];
+    for (const m of [...list].sort((a, b) => a.time - b.time)) {
       if (m.time < times[0] || m.time > times[times.length - 1] + 86400 * 3) continue;
       const bar = bars[snapIdx(m.time)];
       const x = c.timeScale().timeToCoordinate(bar.time as UTCTimestamp);
       const y = s.priceToCoordinate(bar.high);
       if (x == null || y == null) continue;
-      // Pastilles proches : on les empile pour qu'elles ne se chevauchent pas
-      const near = out.filter((o) => Math.abs(o.x - x) < 16).length;
-      const top = Math.max(4, y - 34 - near * 22);
-      out.push({ id: m.id || String(m.time), x, y, top, m });
+      const g = groups.find((o) => Math.abs(o.x - x) < 20);
+      if (g) { g.items.push(m); g.y = Math.min(g.y, y); } else groups.push({ x, y, items: [m] });
     }
-    setBadges(out);
+    setBadges(groups.map((g) => {
+      const top = [...g.items].sort((a, b) => Number(!!b.badge?.active) - Number(!!a.badge?.active) || (b.badge?.weight ?? 0) - (a.badge?.weight ?? 0))[0];
+      const title = g.items.length > 1 ? g.items.map((i) => i.badge?.title).filter(Boolean).slice(0, 8).join("\n") + (g.items.length > 8 ? `\n… et ${g.items.length - 8} autres` : "") : top.badge?.title;
+      const m: ChartMarker = { ...top, badge: { ...top.badge!, title, active: g.items.some((i) => i.badge?.active) } };
+      return { id: top.id || String(top.time), x: g.x, y: g.y, top: Math.max(4, g.y - 34), m, count: g.items.length };
+    }));
   }, []);
 
   // Création du graphique
@@ -183,7 +187,8 @@ export default function PriceChart({
                   background: `radial-gradient(circle at 35% 30%, ${b.m.color}, ${b.m.color}cc 60%, ${b.m.color}88)`,
                   boxShadow: `0 0 0 2px #05071c, 0 0 ${active ? 18 : 10}px ${b.m.color}${active ? "" : "99"}`,
                 }}
-              >{b.m.badge?.label}</button>
+              >{b.count > 1 ? b.count : b.m.badge?.label}</button>
+              {b.count > 1 && <span className="absolute -right-2.5 -top-1.5 rounded-full bg-bg px-1 text-[8.5px] font-bold text-dim ring-1 ring-line-2">{b.m.badge?.label}</span>}
             </div>
           );
         })}

@@ -35,6 +35,7 @@ export default function TrumpPage() {
       label: i.kind === "post" ? "T" : "A",
       title: `${new Date(i.date).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })} · ${i.title.slice(0, 120)}`,
       active: sel?.id === i.id,
+      weight: i.score + (i.kind === "post" ? 5 : 0),
     },
   })), [data, sel]);
 
@@ -122,7 +123,7 @@ export default function TrumpPage() {
                   </div>
                 ))}
               </div>
-            ) : <p className="text-xs text-mute">{sel ? "Élément hors de la période du graphique." : "Le graphique marque chaque élément à impact modéré (jaune) ou élevé (rouge). T = post de Trump, A = actualité."}</p>}
+            ) : <p className="text-xs text-mute">{sel ? "Élément hors de la période du graphique." : "Le graphique marque chaque élément à impact modéré (jaune) ou élevé (rouge). T = post de Trump, A = actualité, un chiffre = plusieurs éléments au même moment."}</p>}
           </Panel>
         </div>
 
