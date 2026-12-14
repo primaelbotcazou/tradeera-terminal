@@ -7,7 +7,7 @@
 export const ACCESS_COOKIE = "olin_access";
 
 /** Modules visibles dans la version présentation (ex. ["/trump"] après le point du 12 déc.). */
-export const PRESENTATION_MODULES: string[] = [];
+export const PRESENTATION_MODULES: string[] = ["/trump"];
 
 /** Calendrier affiché aux visiteurs de la version présentation. */
 export const ROADMAP: { date: string; title: string; modules: string[] }[] = [
