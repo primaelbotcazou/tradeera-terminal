@@ -55,6 +55,24 @@ export default function PriceChart({
   const markersRef = useRef(markers);
   markersRef.current = markers;
   const [badges, setBadges] = useState<BadgePos[]>([]);
+  // Échelle de prix libre (l'utilisateur a déplacé le graphique) : bouton « Recentrer » affiché
+  const [free, setFree] = useState(false);
+  const pressed = useRef<{ x: number; y: number } | null>(null);
+  // L'échelle se libère dès que l'utilisateur fait glisser le graphique (un simple clic ne change rien)
+  const onDrag = (e: React.PointerEvent) => {
+    if (!pressed.current) return;
+    requestAnimationFrame(layoutBadges);
+    if (!free && Math.hypot(e.clientX - pressed.current.x, e.clientY - pressed.current.y) > 4) {
+      chart.current?.priceScale("right").applyOptions({ autoScale: false });
+      setFree(true);
+    }
+  };
+  const recenter = () => {
+    chart.current?.priceScale("right").applyOptions({ autoScale: true });
+    chart.current?.timeScale().scrollToRealTime();
+    setFree(false);
+    requestAnimationFrame(() => layoutBadges());
+  };
 
   // Position des pastilles à l'écran (recalculée au zoom, au défilement et au redimensionnement)
   const layoutBadges = useCallback(() => {
@@ -97,6 +115,10 @@ export default function PriceChart({
       },
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: showVolume ? 0.2 : 0.06 } },
       timeScale: { borderVisible: false, timeVisible: intraday, secondsVisible: false, rightOffset: 8, barSpacing: 9, minBarSpacing: 3 },
+      // Déplacement libre : glisser dans le graphique (horizontal et vertical), molette pour zoomer,
+      // glisser sur l'échelle de prix pour étirer, double-clic sur une échelle pour la réinitialiser
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+      handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: { time: true, price: true } },
       localization: { locale: "fr-FR", timeFormatter: (t: Time) => fmtTime(t as number, intraday), priceFormatter: (p: number) => p.toFixed(digits) },
     });
     chart.current = c;
@@ -200,7 +222,20 @@ export default function PriceChart({
 
   return (
     <div className="relative w-full" style={{ height }}>
-      <div ref={el} className="absolute inset-0" />
+      <div ref={el} className="absolute inset-0 cursor-grab active:cursor-grabbing"
+        onPointerDown={(e) => { pressed.current = { x: e.clientX, y: e.clientY }; }}
+        onPointerUp={() => { pressed.current = null; }}
+        onPointerLeave={() => { pressed.current = null; }}
+        onPointerMove={onDrag}
+        onWheel={() => requestAnimationFrame(layoutBadges)}
+        onDoubleClick={recenter} />
+      {free && (
+        <button onClick={recenter}
+          className="absolute bottom-9 right-[72px] z-10 flex items-center gap-1.5 rounded-lg border border-electric-2/60 bg-[#0a0d2e]/90 px-2.5 py-1 text-[11px] font-semibold text-accent shadow-[0_0_16px_-4px_rgba(52,50,199,.9)] backdrop-blur transition hover:text-white">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4" /></svg>
+          Recentrer
+        </button>
+      )}
       {/* Pastilles HTML : tige pointillée jusqu'au plus haut de la bougie + pastille cliquable */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         {badges.map((b) => {
