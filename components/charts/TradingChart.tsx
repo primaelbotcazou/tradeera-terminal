@@ -107,7 +107,7 @@ export default function TradingChart({
   const fr = freshness(last?.time, tfMin, Boolean(live));
 
   return (
-    <div className="flex flex-col">
+    <div className="flex min-w-0 flex-col">
       {/* Barre d'outils */}
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
         {title}
@@ -122,7 +122,7 @@ export default function TradingChart({
           <AssetPicker value={asset} onChange={onAsset} />
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <div className="flex rounded-lg border border-line bg-panel-2 p-0.5">
+          <div className="flex max-w-full overflow-x-auto rounded-lg border border-line bg-panel-2 p-0.5">
             {TIMEFRAMES.map((t) => (
               <button key={t.id} onClick={() => setTf(t.id)}
                 className={clsx("num rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors", t.id === tf ? "bg-electric text-white shadow-[0_0_12px_-2px_rgba(52,50,199,.9)]" : "text-mute hover:text-fg")}>

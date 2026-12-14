@@ -196,7 +196,7 @@ export default function TrumpPage() {
 
       {/* Graphique + fil */}
       <div className="grid gap-4 xl:grid-cols-[1fr_420px]">
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <Panel bodyClass="p-0">
             <TradingChart asset={asset} onAsset={setAsset} tf={tf} onTf={setTf} markers={markers} height={480}
               onMarkerClick={(id) => { const it = all.find((x) => x.id === id); if (it) setSel(it); }} />
@@ -225,7 +225,7 @@ export default function TrumpPage() {
         </div>
 
         {/* Sur grand écran, le fil prend exactement la hauteur de la colonne graphique */}
-        <div className="relative xl:min-h-0">
+        <div className="relative min-w-0 xl:min-h-0">
         <Panel
           title={<span className="flex items-center gap-2">Fil Trump <LiveDot /></span>}
           subtitle="Posts Truth Social et actualités, scorés selon leur potentiel d'impact"
@@ -292,7 +292,7 @@ export default function TrumpPage() {
           )}
         </Panel>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <Panel title="Biais Trump sur 24 h" subtitle={`Marchés Olinvest · ${bias.n} éléments à impact modéré ou plus`}>
             <div className="space-y-3">
               {([["Or", bias.gold, "XAUUSD"], ["Nasdaq 100", bias.nasdaq, "NDX"], ["EUR/USD", bias.eurusd, "EURUSD"]] as [string, number, string][]).map(([n, v, id]) => (
