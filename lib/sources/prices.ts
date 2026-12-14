@@ -264,6 +264,6 @@ export async function getQuotes(symbols: string[]): Promise<Record<string, Quote
 export async function getTick(symbol: string): Promise<{ price: number; time: number } | null> {
   const c = MAP[symbol]?.cnbc;
   if (!c) return null;
-  const q = (await cnbcQuotes([c], 2))[c];
+  const q = (await cnbcQuotes([c], 1))[c];
   return q ? { price: q.price, time: Math.floor(Date.now() / 1000) } : null;
 }

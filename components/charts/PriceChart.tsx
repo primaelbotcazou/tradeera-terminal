@@ -24,7 +24,7 @@ const fmtTime = (t: number, intraday: boolean) => {
 };
 
 export default function PriceChart({
-  candles, markers = [], height = 420, digits = 2, live, showVolume = true, intraday = false, onMarkerClick, line = false, overlay, overlays, onCrosshair, barSeconds,
+  candles, markers = [], height = 420, digits = 2, live, showVolume = true, intraday = false, onMarkerClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false,
 }: {
   candles: Candle[];
   markers?: ChartMarker[];
@@ -39,6 +39,7 @@ export default function PriceChart({
   overlays?: { id: string; color: string; data: { time: number; value: number }[] }[]; // plusieurs moyennes mobiles
   onCrosshair?: (bar: Candle | null) => void; // bougie survolée (null = sortie du graphique)
   barSeconds?: number; // durée d'une bougie : le flux temps réel ouvre une nouvelle bougie à chaque période
+  countdown?: boolean; // compte à rebours de clôture de la bougie, sous l'étiquette du dernier prix
 }) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -160,15 +161,22 @@ export default function PriceChart({
   useEffect(() => {
     if (!main.current || !candles.length) return;
     // En intraday, les barres « plates » (marché fermé, O = H = B = C) font des tirets parasites : on les retire
-    const src = intraday ? candles.filter((c, i) => i === candles.length - 1 || !(c.open === c.high && c.high === c.low && c.low === c.close)) : candles;
+    const src = intraday ? candles.filter((c, i) => i === candles.length - 1 || !(c.open === c.high && c.high === c.low && c.low === c.close)) : [...candles];
     const data = src.map((c) => ({ ...c, time: c.time as UTCTimestamp }));
+    // La bougie en cours a été construite tick par tick : on garde ses extrêmes au rechargement,
+    // et on conserve une bougie ouverte par le flux que la source n'a pas encore publiée
+    const prev = lastBar.current, tail = data[data.length - 1];
+    if (prev && tail && !line) {
+      if (prev.time === tail.time) Object.assign(tail, { high: Math.max(tail.high, prev.high), low: Math.min(tail.low, prev.low) });
+      else if (barSeconds && prev.time > tail.time && prev.time - tail.time <= barSeconds * 2) { data.push({ ...prev, time: prev.time as UTCTimestamp }); src.push(prev); }
+    }
     shown.current = src;
     const hasVol = data.some((d) => (d.volume || 0) > 0);
     chart.current?.priceScale("right").applyOptions({ scaleMargins: { top: 0.14, bottom: showVolume && hasVol ? 0.2 : 0.06 } });
     if (line) (main.current as ISeriesApi<"Line">).setData(data.map((d) => ({ time: d.time, value: d.close })));
     else (main.current as ISeriesApi<"Candlestick">).setData(data);
     vol.current?.setData(data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? "rgba(31,207,138,.28)" : "rgba(242,71,94,.28)" })));
-    lastBar.current = { ...src[src.length - 1] };
+    lastBar.current = { ...data[data.length - 1], time: data[data.length - 1].time as number };
     // Après un rechargement des bougies, on réapplique la dernière cotation temps réel si elle est plus récente
     if (liveRef.current) applyLive(liveRef.current);
     // Peu de bougies (ex. 4 h sur un indice) : on les étale sur toute la largeur
@@ -221,6 +229,8 @@ export default function PriceChart({
     if (t.time < b.time) return;
     let bar: Candle;
     if (barSeconds && barSeconds <= 4 * 3600 && t.time >= b.time + barSeconds) {
+      // Marché fermé (week-end, nuit) : une cotation identique n'ouvre pas de bougie plate
+      if (t.price === b.close) return;
       const start = b.time + Math.floor((t.time - b.time) / barSeconds) * barSeconds;
       bar = { time: start, open: b.close, high: Math.max(b.close, t.price), low: Math.min(b.close, t.price), close: t.price, volume: 0 };
     } else {
@@ -234,6 +244,38 @@ export default function PriceChart({
   liveRef.current = live;
   useEffect(() => { if (live) applyLive(live); }, [live, applyLive]);
 
+  // Compte à rebours de clôture : collé sous l'étiquette du dernier prix, suit le prix à chaque image
+  const cdEl = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!countdown || !barSeconds || barSeconds > 4 * 3600 || line) return;
+    let raf = 0, lastText = "", lastKey = "";
+    const frame = () => {
+      raf = requestAnimationFrame(frame);
+      const node = cdEl.current, c = chart.current, s = main.current, b = lastBar.current;
+      if (!node || !c || !s || !b) return;
+      const y = s.priceToCoordinate(b.close);
+      const w = c.priceScale("right").width();
+      if (y == null || y < 8 || y > height - 40 || !w) { if (node.style.opacity !== "0") node.style.opacity = "0"; return; }
+      const now = Date.now() / 1000;
+      const left = Math.max(0, Math.ceil(b.time + barSeconds - now));
+      const rem = left > 0 ? left : barSeconds - Math.floor((now - b.time) % barSeconds);
+      const h = Math.floor(rem / 3600), m = Math.floor((rem % 3600) / 60), sec = rem % 60;
+      const text = h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+      if (text !== lastText) { node.textContent = text; lastText = text; }
+      const key = `${Math.round(y)}|${w}|${b.close >= b.open}`;
+      if (key !== lastKey) {
+        lastKey = key;
+        node.style.transform = `translateY(${Math.round(y) + 9}px)`;
+        node.style.width = `${w}px`;
+        node.style.background = b.close >= b.open ? "rgba(31,207,138,.22)" : "rgba(242,71,94,.22)";
+        node.style.color = b.close >= b.open ? C.up : C.down;
+      }
+      if (node.style.opacity !== "1") node.style.opacity = "1";
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [countdown, barSeconds, height, line]);
+
   return (
     <div className="relative w-full" style={{ height }}>
       <div ref={el} className="absolute inset-0 cursor-grab active:cursor-grabbing"
@@ -243,6 +285,7 @@ export default function PriceChart({
         onPointerMove={onDrag}
         onWheel={() => requestAnimationFrame(layoutBadges)}
         onDoubleClick={recenter} />
+      {countdown && <div ref={cdEl} className="num pointer-events-none absolute right-0 top-0 z-10 h-[15px] text-center text-[10px] font-semibold leading-[15px] opacity-0" title="Temps restant avant la clôture de la bougie" />}
       {free && (
         <button onClick={recenter}
           className="absolute bottom-9 right-[72px] z-10 flex items-center gap-1.5 rounded-lg border border-electric-2/60 bg-[#0a0d2e]/90 px-2.5 py-1 text-[11px] font-semibold text-accent shadow-[0_0_16px_-4px_rgba(52,50,199,.9)] backdrop-blur transition hover:text-white">

@@ -1,9 +1,8 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
-import { useBinanceTrade } from "@/lib/useBinance";
-import { useLiveQuote } from "@/lib/useLiveQuote";
+import { useRealtime, type RealtimeState } from "@/lib/useRealtime";
 import { BY_ID } from "@/lib/instruments";
 import { fmtNum, fmtPct } from "@/lib/format";
 import { Skeleton, ErrorState } from "@/components/ui";
@@ -72,6 +71,44 @@ export function freshness(lastTime: number | undefined, tfMin: number, live: boo
   return { label: `Marché fermé · ${d.toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}`, tone: "neutral" as const };
 }
 
+/** Sens de la dernière variation, pendant un court instant (prix qui clignote vert ou rouge) */
+function useFlash(v?: number) {
+  const prev = useRef(v);
+  const [dir, setDir] = useState<"up" | "down" | null>(null);
+  useEffect(() => {
+    const p = prev.current;
+    prev.current = v;
+    if (v == null || p == null || p === v) return;
+    setDir(v > p ? "up" : "down");
+    const t = setTimeout(() => setDir(null), 450);
+    return () => clearTimeout(t);
+  }, [v]);
+  return dir;
+}
+
+const clock = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}.${String(d.getMilliseconds()).padStart(3, "0")}`;
+};
+
+/** Qualité du flux : tick par tick ou cotation chaque seconde, débit et horodatage du dernier tick */
+function StreamInfo({ rt }: { rt: RealtimeState }) {
+  if (rt.mode === "off" || !rt.tick) return null;
+  return (
+    <span className="num hidden items-center gap-1.5 text-mute sm:flex" title={`Flux : ${rt.source}`}>
+      <span className={clsx("flex items-center gap-1 rounded px-1.5 py-px font-semibold ring-1 ring-inset",
+        rt.mode === "tick" ? "bg-electric/15 text-accent ring-electric-2/40" : "bg-panel-3 text-dim ring-line-2")}>
+        {rt.mode === "tick" ? (
+          <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
+        ) : null}
+        {rt.mode === "tick" ? "Tick par tick" : "Chaque seconde"}
+      </span>
+      {rt.live && <span><b className="font-semibold text-dim">{rt.tps}</b> {rt.mode === "tick" ? "ticks/s" : "maj/s"}</span>}
+      <span className="text-mute/80">{clock(rt.tick.ms)}</span>
+    </span>
+  );
+}
+
 export function FreshDot({ label, tone }: { label: string; tone: "up" | "gold" | "down" | "neutral" }) {
   return (
     <span className={clsx("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset",
@@ -106,10 +143,9 @@ export default function TradingChart({
   const ins = BY_ID[asset];
   const tfMin = TIMEFRAMES.find((t) => t.id === tf)!.min;
   const { data, error, isLoading } = useApi<{ candles: Candle[]; source?: string }>(`/api/candles?id=${asset}&interval=${tf}`, tfMin <= 5 ? 10 : tfMin < 1440 ? 30 : 120);
-  // Temps réel : websocket Binance pour la crypto, cotation toutes les 2 s pour le reste
-  const ws = useBinanceTrade(ins?.binance);
-  const polled = useLiveQuote(ins && !ins.binance ? asset : null);
-  const live = ws ?? polled;
+  // Temps réel : chaque transaction (crypto, or et EUR/USD recalés sur le spot), sinon cotation chaque seconde
+  const rt = useRealtime(asset);
+  const live = rt.tick;
   const candles = useMemo(() => data?.candles || [], [data]);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 30_000); return () => clearInterval(t); }, []);
@@ -127,7 +163,8 @@ export default function TradingChart({
   }, [bar, candles]);
   const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
   const digits = Math.min(ins?.digits ?? 2, 5);
-  const fr = freshness(last?.time, tfMin, Boolean(live));
+  const fr = freshness(last?.time, tfMin, rt.live);
+  const flash = useFlash(hover ? undefined : live?.price);
 
   return (
     <div className="flex min-w-0 flex-col">
@@ -159,6 +196,12 @@ export default function TradingChart({
       {/* Légende OHLC + moyennes + statut */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-2 text-[11px]">
         <span className="font-display text-[15px] text-fg">{ins?.name}</span>
+        {!hover && (live?.price ?? last?.close) != null && (
+          <span className={clsx("num -my-0.5 rounded px-1.5 py-0.5 text-[15px] font-semibold transition-colors duration-300",
+            flash === "up" ? "bg-up/20 text-up" : flash === "down" ? "bg-down/20 text-down" : "text-fg")}>
+            {fmtNum(live?.price ?? last!.close, digits)}
+          </span>
+        )}
         {bar && (
           <span className="num flex flex-wrap gap-x-2.5 text-mute">
             <span>O <b className="font-semibold text-dim">{fmtNum(bar.open, digits)}</b></span>
@@ -196,7 +239,8 @@ export default function TradingChart({
         </span>
         )}
         <span className="ml-auto flex items-center gap-2">
-          {data?.source && <span className="text-mute">Source {data.source}</span>}
+          <StreamInfo rt={rt} />
+          {data?.source && <span className="text-mute">Historique {data.source}</span>}
           <FreshDot {...fr} />
         </span>
       </div>
@@ -205,7 +249,7 @@ export default function TradingChart({
         : isLoading && !candles.length ? <div style={{ height }} className="p-4"><Skeleton className="h-full" /></div>
         : (
           <PriceChart key={`${asset}-${tf}`} candles={candles} markers={markers} height={height} intraday={tfMin < 1440}
-            digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal} onCrosshair={setHover} onMarkerClick={onMarkerClick} barSeconds={tfMin * 60} />
+            digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal} onCrosshair={setHover} onMarkerClick={onMarkerClick} barSeconds={tfMin * 60} countdown={rt.live} />
         )}
     </div>
   );
