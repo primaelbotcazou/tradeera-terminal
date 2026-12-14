@@ -27,7 +27,8 @@ export default function TrumpPage() {
 
   const items = useMemo(() => (data?.items || []).filter((i) => (kind === "all" || i.kind === kind) && i.score >= Number(minLevel)), [data, kind, minLevel]);
 
-  const markers = useMemo<ChartMarker[]>(() => (data?.items || []).filter((i) => i.score >= 25).map((i) => ({
+  // Graphique lisible : seulement les posts de Trump à impact modéré ou plus, et les actualités à fort impact
+  const markers = useMemo<ChartMarker[]>(() => (data?.items || []).filter((i) => (i.kind === "post" ? i.score >= 25 : i.score >= 50) || i.id === sel?.id).map((i) => ({
     id: i.id, time: Math.floor(new Date(i.date).getTime() / 1000), position: "aboveBar", shape: "circle",
     color: i.score >= 50 ? "#f2475e" : "#e8b64c",
     // Pastille : T = post de Trump, A = actualité ; info-bulle avec l'heure et le titre
@@ -123,13 +124,13 @@ export default function TrumpPage() {
                   </div>
                 ))}
               </div>
-            ) : <p className="text-xs text-mute">{sel ? "Élément hors de la période du graphique." : "Le graphique marque chaque élément à impact modéré (jaune) ou élevé (rouge). T = post de Trump, A = actualité, un chiffre = plusieurs éléments au même moment."}</p>}
+            ) : <p className="text-xs text-mute">{sel ? "Élément hors de la période du graphique." : "Le graphique marque les posts de Trump (T) et les actualités à fort impact (A). Jaune = impact modéré, rouge = élevé, un chiffre = plusieurs éléments au même moment."}</p>}
           </Panel>
         </div>
 
         <Panel
           title={`${ins.name} · impact des déclarations`}
-          subtitle={sel ? sel.title : "Marqueurs : éléments à impact modéré et élevé"}
+          subtitle={sel ? sel.title : "Pastilles : posts de Trump (T) et actualités à fort impact (A)"}
           bodyClass="p-0"
           right={<><Segmented value={iv} onChange={setIv} size="xs" options={[{ value: "15m", label: "15 min" }, { value: "60m", label: "1 h" }]} /><AssetPicker value={asset} onChange={setAsset} /></>}
         >

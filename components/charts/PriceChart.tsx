@@ -58,7 +58,7 @@ export default function PriceChart({
     if (!c || !s || !bars.length || !list.length) { setBadges((b) => (b.length ? [] : b)); return; }
     const times = bars.map((b) => b.time);
     const snapIdx = (t: number) => { let lo = 0, hi = times.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (times[m] <= t) lo = m; else hi = m - 1; } return lo; };
-    // Regroupement : les éléments qui tombent à moins de 20 px l'un de l'autre forment une seule pastille
+    // Regroupement : les éléments qui tombent à moins de 36 px l'un de l'autre forment une seule pastille
     // (chiffre = nombre d'éléments, couleur et clic = le plus important, info-bulle = la liste)
     const groups: { x: number; y: number; items: ChartMarker[] }[] = [];
     for (const m of [...list].sort((a, b) => a.time - b.time)) {
@@ -67,7 +67,7 @@ export default function PriceChart({
       const x = c.timeScale().timeToCoordinate(bar.time as UTCTimestamp);
       const y = s.priceToCoordinate(bar.high);
       if (x == null || y == null) continue;
-      const g = groups.find((o) => Math.abs(o.x - x) < 20);
+      const g = groups.find((o) => Math.abs(o.x - x) < 36);
       if (g) { g.items.push(m); g.y = Math.min(g.y, y); } else groups.push({ x, y, items: [m] });
     }
     setBadges(groups.map((g) => {
@@ -188,7 +188,6 @@ export default function PriceChart({
                   boxShadow: `0 0 0 2px #05071c, 0 0 ${active ? 18 : 10}px ${b.m.color}${active ? "" : "99"}`,
                 }}
               >{b.count > 1 ? b.count : b.m.badge?.label}</button>
-              {b.count > 1 && <span className="absolute -right-2.5 -top-1.5 rounded-full bg-bg px-1 text-[8.5px] font-bold text-dim ring-1 ring-line-2">{b.m.badge?.label}</span>}
             </div>
           );
         })}
