@@ -24,7 +24,28 @@ export interface RealtimeState {
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 const FINNHUB_KEY = process.env.NEXT_PUBLIC_FINNHUB_KEY;
 
-const PROXY: Record<string, string> = { XAUUSD: "paxgusdt", EURUSD: "eurusdt" };
+/** Carnets d'ordres qui suivent le marché au comptant : on lit le milieu de fourchette en continu,
+ *  puis on le recale sur le spot (l'écart résiduel est mesuré à chaque nouvelle cotation spot). */
+interface Proxy { label: string; url: string; subscribe?: string; mid: (d: unknown) => number | null }
+const binanceBook = (sym: string, label: string): Proxy => ({
+  label, url: `wss://stream.binance.com:9443/ws/${sym}@bookTicker`,
+  mid: (d) => { const m = d as { b?: string; a?: string }; return m.b && m.a ? (Number(m.b) + Number(m.a)) / 2 : null; },
+});
+const krakenBook = (pair: string): Proxy => ({
+  label: `Kraken ${pair} recalé sur le spot`, url: "wss://ws.kraken.com/v2",
+  subscribe: JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: [pair], event_trigger: "bbo" } }),
+  mid: (d) => {
+    const m = d as { channel?: string; data?: { bid?: number; ask?: number }[] };
+    const x = m.channel === "ticker" ? m.data?.[0] : undefined;
+    return x?.bid && x?.ask ? (x.bid + x.ask) / 2 : null;
+  },
+});
+const PROXY: Record<string, Proxy> = {
+  XAUUSD: binanceBook("paxgusdt", "PAXG recalé sur l'or spot"),
+  EURUSD: binanceBook("eurusdt", "EUR/USDT recalé sur l'EUR/USD"),
+  GBPUSD: krakenBook("GBP/USD"), USDJPY: krakenBook("USD/JPY"), USDCHF: krakenBook("USD/CHF"),
+  AUDUSD: krakenBook("AUD/USD"), USDCAD: krakenBook("USD/CAD"),
+};
 const FINNHUB: Record<string, string> = {
   XAUUSD: "OANDA:XAU_USD", XAGUSD: "OANDA:XAG_USD", EURUSD: "OANDA:EUR_USD", GBPUSD: "OANDA:GBP_USD", USDJPY: "OANDA:USD_JPY",
   USDCHF: "OANDA:USD_CHF", AUDUSD: "OANDA:AUD_USD", NZDUSD: "OANDA:NZD_USD", USDCAD: "OANDA:USD_CAD",
@@ -118,9 +139,9 @@ export function useRealtime(id: string): RealtimeState {
         emit(Number(m.p), m.T, true);
       });
     } else if (PROXY[id]) {
-      // 2b. Or / EUR/USD : transactions Binance recalées sur le spot. Si le websocket ne passe pas
+      // 2b. Or, EUR/USD et forex : carnet d'ordres recalé sur le spot. Si le websocket ne passe pas
       // (réseau d'entreprise) ou que le proxy est silencieux, on revient à la cotation chaque seconde.
-      const proxyLabel = id === "XAUUSD" ? "PAXG recalé sur l'or spot" : "EUR/USDT recalé sur l'EUR/USD";
+      const px = PROXY[id], proxyLabel = px.label;
       setMode("poll"); setSource("Cotation chaque seconde");
       let offset: number | null = null, lastProxy: number | null = null, lastProxyAt = 0, spot: number | null = null;
       const proxyOn = () => offset != null && Date.now() - lastProxyAt < 15_000 && spotOpen(id);
@@ -142,10 +163,9 @@ export function useRealtime(id: string): RealtimeState {
         if (offset == null || !spotOpen(id) || Date.now() - lastProxyAt > 5000) emit(p, Date.now(), prev != null && p !== prev);
       }, () => (proxyOn() ? 5000 : 1000));
       // Meilleur acheteur / vendeur en temps réel (comme un tick forex) : on suit le milieu de fourchette
-      openWs(`wss://stream.binance.com:9443/ws/${PROXY[id]}@bookTicker`, () => {}, (d) => {
-        const m = d as { b: string; a: string };
-        const mid = (Number(m.b) + Number(m.a)) / 2;
-        if (!isFinite(mid) || mid <= 0) return;
+      openWs(px.url, (w) => { if (px.subscribe) w.send(px.subscribe); }, (d) => {
+        const mid = px.mid(d);
+        if (mid == null || !isFinite(mid) || mid <= 0) return;
         lastProxyAt = Date.now();
         if (mid === lastProxy) return;
         lastProxy = mid;

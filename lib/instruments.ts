@@ -10,7 +10,7 @@ export interface Instrument {
 }
 
 export const INSTRUMENTS: Instrument[] = [
-  { id: "XAUUSD", name: "Or", yahoo: "GC=F", cls: "commodity", digits: 1 },
+  { id: "XAUUSD", name: "Or", yahoo: "GC=F", cls: "commodity", digits: 2 },
   { id: "XAGUSD", name: "Argent", yahoo: "SI=F", cls: "commodity", digits: 3 },
   { id: "WTI", name: "Pétrole WTI", yahoo: "CL=F", cls: "commodity", digits: 2 },
   { id: "NATGAS", name: "Gaz naturel", yahoo: "NG=F", cls: "commodity", digits: 3 },
