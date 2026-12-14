@@ -144,10 +144,12 @@ export default function TradingChart({
   useEffect(() => setLiveBar(null), [asset, tf]);
   const ins = BY_ID[asset];
   const tfMin = TIMEFRAMES.find((t) => t.id === tf)!.min;
-  const { data, error, isLoading } = useApi<{ candles: Candle[]; source?: string }>(`/api/candles?id=${asset}&interval=${tf}`, tfMin <= 5 ? 10 : tfMin < 1440 ? 30 : 120);
+  const { data: raw, error } = useApi<{ id?: string; interval?: string; candles: Candle[]; source?: string }>(`/api/candles?id=${asset}&interval=${tf}`, tfMin <= 5 ? 10 : tfMin < 1440 ? 30 : 120);
   // Temps réel : chaque transaction (crypto, or et EUR/USD recalés sur le spot), sinon cotation chaque seconde
   const rt = useRealtime(asset);
   const live = rt.tick;
+  // Pendant le chargement d'un autre actif ou d'une autre unité, on n'affiche pas les anciennes bougies
+  const data = raw && raw.id === asset && raw.interval === tf ? raw : undefined;
   const candles = useMemo(() => data?.candles || [], [data]);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 30_000); return () => clearInterval(t); }, []);
@@ -250,7 +252,7 @@ export default function TradingChart({
       </div>
 
       {error ? <div className="p-4"><ErrorState error={error} hint="Essaie une autre unité de temps : certaines sources n'ont pas tout l'historique intraday." /></div>
-        : isLoading && !candles.length ? <div style={{ height }} className="p-4"><Skeleton className="h-full" /></div>
+        : !candles.length ? <div style={{ height }} className="p-4"><Skeleton className="h-full" /></div>
         : (
           <PriceChart key={`${asset}-${tf}`} candles={candles} markers={markers} height={height} intraday={tfMin < 1440}
             digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal} onCrosshair={setHover} onMarkerClick={onMarkerClick} barSeconds={tfMin * 60} countdown={rt.live} onBar={setLiveBar} />

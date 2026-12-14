@@ -9,7 +9,7 @@ import { BY_ID } from "./instruments";
 //  3. Cotation serveur chaque seconde pour le reste (indices, autres paires).
 // Les flux recalés sont coupés hors des heures d'ouverture du marché au comptant (week-end).
 
-export interface RealtimeTick { price: number; time: number; ms: number }
+export interface RealtimeTick { price: number; time: number; ms: number; id: string }
 export interface RealtimeState {
   tick: RealtimeTick | null;
   /** tick = chaque transaction, poll = cotation chaque seconde */
@@ -83,7 +83,7 @@ export function useRealtime(id: string): RealtimeState {
     const flush = () => { scheduled = false; if (pending && !stop) { setTick(pending); pending = null; lastEmit = performance.now(); } };
     const emit = (price: number, ms: number, moved: boolean) => {
       if (moved) { count++; lastMove = Date.now(); }
-      pending = { price, time: Math.floor(ms / 1000), ms };
+      pending = { price, time: Math.floor(ms / 1000), ms, id };
       const wait = 50 - (performance.now() - lastEmit);
       if (wait <= 0) flush();
       else if (!scheduled) { scheduled = true; later(flush, wait); }
@@ -185,5 +185,6 @@ export function useRealtime(id: string): RealtimeState {
     return () => { stop = true; clearInterval(rate); timers.forEach(clearTimeout); ws?.close(); };
   }, [id]);
 
-  return { tick, mode, source, tps, live };
+  // Juste après un changement d'actif, l'ancien tick ne doit jamais s'afficher sur le nouveau
+  return { tick: tick?.id === id ? tick : null, mode, source, tps, live };
 }
