@@ -24,7 +24,7 @@ const fmtTime = (t: number, intraday: boolean) => {
 };
 
 export default function PriceChart({
-  candles, markers = [], height = 420, digits = 2, live, showVolume = true, intraday = false, onMarkerClick, line = false, overlay, overlays, onCrosshair,
+  candles, markers = [], height = 420, digits = 2, live, showVolume = true, intraday = false, onMarkerClick, line = false, overlay, overlays, onCrosshair, barSeconds,
 }: {
   candles: Candle[];
   markers?: ChartMarker[];
@@ -38,6 +38,7 @@ export default function PriceChart({
   overlay?: { time: number; value: number }[]; // ex : moyenne mobile
   overlays?: { id: string; color: string; data: { time: number; value: number }[] }[]; // plusieurs moyennes mobiles
   onCrosshair?: (bar: Candle | null) => void; // bougie survolée (null = sortie du graphique)
+  barSeconds?: number; // durée d'une bougie : le flux temps réel ouvre une nouvelle bougie à chaque période
 }) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -167,7 +168,9 @@ export default function PriceChart({
     if (line) (main.current as ISeriesApi<"Line">).setData(data.map((d) => ({ time: d.time, value: d.close })));
     else (main.current as ISeriesApi<"Candlestick">).setData(data);
     vol.current?.setData(data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? "rgba(31,207,138,.28)" : "rgba(242,71,94,.28)" })));
-    lastBar.current = { ...candles[candles.length - 1] };
+    lastBar.current = { ...src[src.length - 1] };
+    // Après un rechargement des bougies, on réapplique la dernière cotation temps réel si elle est plus récente
+    if (liveRef.current) applyLive(liveRef.current);
     // Peu de bougies (ex. 4 h sur un indice) : on les étale sur toute la largeur
     if (data.length < 90) chart.current?.timeScale().fitContent();
     layoutBadges();
@@ -210,15 +213,26 @@ export default function PriceChart({
     layoutBadges();
   }, [markers, candles]);
 
-  // Mise à jour temps réel de la dernière bougie
-  useEffect(() => {
-    if (!live || !main.current || !lastBar.current) return;
+  // Mise à jour temps réel : la bougie en cours bouge à chaque cotation, et une nouvelle bougie
+  // s'ouvre quand la période est écoulée (unités intraday jusqu'à 4 h)
+  const applyLive = useCallback((t: { price: number; time: number }) => {
+    if (!main.current || !lastBar.current) return;
     const b = lastBar.current;
-    const bar = { ...b, close: live.price, high: Math.max(b.high, live.price), low: Math.min(b.low, live.price) };
+    if (t.time < b.time) return;
+    let bar: Candle;
+    if (barSeconds && barSeconds <= 4 * 3600 && t.time >= b.time + barSeconds) {
+      const start = b.time + Math.floor((t.time - b.time) / barSeconds) * barSeconds;
+      bar = { time: start, open: b.close, high: Math.max(b.close, t.price), low: Math.min(b.close, t.price), close: t.price, volume: 0 };
+    } else {
+      bar = { ...b, close: t.price, high: Math.max(b.high, t.price), low: Math.min(b.low, t.price) };
+    }
     lastBar.current = bar;
     if (line) (main.current as ISeriesApi<"Line">).update({ time: bar.time as UTCTimestamp, value: bar.close });
     else (main.current as ISeriesApi<"Candlestick">).update({ ...bar, time: bar.time as UTCTimestamp });
-  }, [live, line]);
+  }, [barSeconds, line]);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  useEffect(() => { if (live) applyLive(live); }, [live, applyLive]);
 
   return (
     <div className="relative w-full" style={{ height }}>

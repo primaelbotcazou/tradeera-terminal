@@ -19,8 +19,9 @@ const MIN: Record<Interval, number> = { "1m": 1, "3m": 3, "5m": 5, "15m": 15, "3
 // Correspondances par symbole Yahoo (clé historique des instruments)
 interface Map { cnbc?: string; kraken?: string; binance?: string; td?: string }
 const MAP: Record<string, Map> = {
-  "GC=F": { cnbc: "@GC.1", kraken: "PAXGUSD", binance: "PAXGUSDT", td: "XAU/USD" },
-  "SI=F": { cnbc: "@SI.1", td: "XAG/USD" },
+  // Or et argent au comptant (spot XAU/USD et XAG/USD), pas les contrats à terme
+  "GC=F": { cnbc: "XAU=", kraken: "PAXGUSD", binance: "PAXGUSDT", td: "XAU/USD" },
+  "SI=F": { cnbc: "XAG=", td: "XAG/USD" },
   "CL=F": { cnbc: "@CL.1", td: "WTI/USD" },
   "NG=F": { cnbc: "@NG.1" },
   "HG=F": { cnbc: "@HG.1" },
@@ -192,13 +193,13 @@ export async function getSpark(symbols: string[], _range = "1y", interval: Inter
 
 // --- Cotations instantanées (CNBC groupé, sinon dernière bougie) --------------------------
 interface CnbcQuote { symbol: string; last?: string; change?: string; change_pct?: string; previous_day_closing?: string; ExtendedMktQuote?: unknown }
-async function cnbcQuotes(syms: string[]): Promise<Record<string, { price: number; prev: number }>> {
-  return cached(`cq:${syms.join("|")}`, 15, async () => {
+async function cnbcQuotes(syms: string[], ttl = 15): Promise<Record<string, { price: number; prev: number }>> {
+  return cached(`cq:${ttl}:${syms.join("|")}`, ttl, async () => {
     const out: Record<string, { price: number; prev: number }> = {};
     for (let i = 0; i < syms.length; i += 25) {
       const chunk = syms.slice(i, i + 25);
       const d = await fetchJson<{ FormattedQuoteResult?: { FormattedQuote?: CnbcQuote[] } }>(
-        `https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=${encodeURIComponent(chunk.join("|"))}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1`, 15, 8000);
+        `https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=${encodeURIComponent(chunk.join("|"))}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1`, ttl, 8000);
       for (const q of d.FormattedQuoteResult?.FormattedQuote ?? []) {
         const price = num(q.last), chg = num(q.change);
         const prev = num(q.previous_day_closing) || price - chg;
@@ -246,4 +247,12 @@ export async function getQuotes(symbols: string[]): Promise<Record<string, Quote
     res[s] = { symbol: s, price, change: price - prev, changePct: prev ? ((price - prev) / prev) * 100 : 0, spark };
   }));
   return res;
+}
+
+/** Dernier prix en temps réel (cache de 2 s) pour faire vivre la dernière bougie. */
+export async function getTick(symbol: string): Promise<{ price: number; time: number } | null> {
+  const c = MAP[symbol]?.cnbc;
+  if (!c) return null;
+  const q = (await cnbcQuotes([c], 2))[c];
+  return q ? { price: q.price, time: Math.floor(Date.now() / 1000) } : null;
 }

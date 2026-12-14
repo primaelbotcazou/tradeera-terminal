@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
 import { useBinanceTrade } from "@/lib/useBinance";
+import { useLiveQuote } from "@/lib/useLiveQuote";
 import { BY_ID } from "@/lib/instruments";
 import { fmtNum, fmtPct } from "@/lib/format";
 import { Skeleton, ErrorState } from "@/components/ui";
@@ -89,7 +90,10 @@ export default function TradingChart({
   const ins = BY_ID[asset];
   const tfMin = TIMEFRAMES.find((t) => t.id === tf)!.min;
   const { data, error, isLoading } = useApi<{ candles: Candle[]; source?: string }>(`/api/candles?id=${asset}&interval=${tf}`, tfMin <= 5 ? 10 : tfMin < 1440 ? 30 : 120);
-  const live = useBinanceTrade(ins?.binance);
+  // Temps réel : websocket Binance pour la crypto, cotation toutes les 2 s pour le reste
+  const ws = useBinanceTrade(ins?.binance);
+  const polled = useLiveQuote(ins && !ins.binance ? asset : null);
+  const live = ws ?? polled;
   const candles = useMemo(() => data?.candles || [], [data]);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 30_000); return () => clearInterval(t); }, []);
@@ -163,7 +167,7 @@ export default function TradingChart({
         : isLoading && !candles.length ? <div style={{ height }} className="p-4"><Skeleton className="h-full" /></div>
         : (
           <PriceChart key={`${asset}-${tf}`} candles={candles} markers={markers} height={height} intraday={tfMin < 1440}
-            digits={Math.min(digits, 4)} live={live} overlays={overlays} onCrosshair={setHover} onMarkerClick={onMarkerClick} />
+            digits={Math.min(digits, 4)} live={live} overlays={overlays} onCrosshair={setHover} onMarkerClick={onMarkerClick} barSeconds={tfMin * 60} />
         )}
     </div>
   );
