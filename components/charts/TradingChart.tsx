@@ -92,10 +92,10 @@ const clock = (ms: number) => {
 };
 
 /** Qualité du flux : tick par tick ou cotation chaque seconde, débit et horodatage du dernier tick */
-function StreamInfo({ rt }: { rt: RealtimeState }) {
+function StreamInfo({ rt, history }: { rt: RealtimeState; history?: string }) {
   if (rt.mode === "off" || !rt.tick) return null;
   return (
-    <span className="num hidden items-center gap-1.5 text-mute sm:flex" title={`Flux : ${rt.source}`}>
+    <span className="num hidden items-center gap-1.5 text-mute sm:flex" title={`Flux temps réel : ${rt.source}${history ? `\nHistorique : ${history}` : ""}`}>
       <span className={clsx("flex items-center gap-1 rounded px-1.5 py-px font-semibold ring-1 ring-inset",
         rt.mode === "tick" ? "bg-electric/15 text-accent ring-electric-2/40" : "bg-panel-3 text-dim ring-line-2")}>
         {rt.mode === "tick" ? (
@@ -246,8 +246,7 @@ export default function TradingChart({
         </span>
         )}
         <span className="ml-auto flex items-center gap-2">
-          <StreamInfo rt={rt} />
-          {data?.source && <span className="text-mute">Historique {data.source}</span>}
+          <StreamInfo rt={rt} history={data?.source} />
           <FreshDot {...fr} />
         </span>
       </div>

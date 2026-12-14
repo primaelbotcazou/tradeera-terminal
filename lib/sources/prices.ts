@@ -114,8 +114,13 @@ async function fromCnbc(symbol: string, iv: Interval): Promise<Series> {
   let cs: Candle[];
   if (iv === "1m") cs = fillFlat(await cnbcBars(s, "1D", ttl));
   else if (iv === "3m") cs = aggregate(fillFlat(await cnbcBars(s, "1D", ttl)), 3);
-  else if (iv === "5m") cs = await cnbcBars(s, "5D", ttl);
-  else if (MIN[iv] < 1440) cs = aggregate(await cnbcBars(s, "5D", ttl), MIN[iv]);
+  else if (MIN[iv] < 1440) {
+    // Les barres 5 min (plage 5D) sont publiées avec 15 à 20 min de retard : on complète la fin
+    // avec les barres 1 min (plage 1D), à jour à la minute près
+    const [five, one] = await Promise.all([cnbcBars(s, "5D", ttl), cnbcBars(s, "1D", ttl).then(fillFlat).catch(() => [] as Candle[])]);
+    const lastT = five.at(-1)?.time ?? 0;
+    cs = aggregate([...five, ...one.filter((c) => c.time >= lastT + 300)], MIN[iv]);
+  }
   else if (iv === "1d") cs = await cnbcBars(s, "1Y", ttl); // ~2 ans de journalier, à jour
   else if (iv === "1wk") cs = await cnbcBars(s, "5Y", ttl); // ~10 ans d'hebdo
   else cs = monthly(await cnbcBars(s, "5Y", ttl));
