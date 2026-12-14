@@ -1,0 +1,170 @@
+"use client";
+import { useEffect, useMemo, useState } from "react";
+import clsx from "clsx";
+import { useApi } from "@/lib/useApi";
+import { useBinanceTrade } from "@/lib/useBinance";
+import { BY_ID } from "@/lib/instruments";
+import { fmtNum, fmtPct } from "@/lib/format";
+import { Skeleton, ErrorState } from "@/components/ui";
+import AssetPicker from "@/components/widgets/AssetPicker";
+import PriceChart, { type Candle, type ChartMarker } from "./PriceChart";
+
+// Graphique complet : choix de l'actif, 9 unités de temps, moyennes mobiles, légende OHLC
+// et statut de fraîcheur de la donnée (en direct, différé, marché fermé).
+
+export const TIMEFRAMES = [
+  { id: "1m", label: "1m", min: 1 },
+  { id: "3m", label: "3m", min: 3 },
+  { id: "5m", label: "5m", min: 5 },
+  { id: "15m", label: "15m", min: 15 },
+  { id: "30m", label: "30m", min: 30 },
+  { id: "60m", label: "1H", min: 60 },
+  { id: "4h", label: "4H", min: 240 },
+  { id: "1d", label: "1J", min: 1440 },
+  { id: "1wk", label: "1S", min: 10080 },
+] as const;
+export type Timeframe = (typeof TIMEFRAMES)[number]["id"];
+
+/** Marchés suivis en priorité par Olinvest, en accès direct. */
+export const FAVORITES = ["XAUUSD", "NDX", "EURUSD", "SPX", "WTI", "BTCUSD"];
+
+const MAS = [
+  { id: "ema20", label: "MME 20", n: 20, color: "rgba(232,182,76,.9)" },
+  { id: "ema50", label: "MME 50", n: 50, color: "rgba(120,161,245,.9)" },
+  { id: "ema200", label: "MME 200", n: 200, color: "rgba(176,132,255,.85)" },
+];
+
+function ema(cs: Candle[], n: number) {
+  const k = 2 / (n + 1);
+  const out: { time: number; value: number }[] = [];
+  let e = 0;
+  cs.forEach((c, i) => {
+    e = i === 0 ? c.close : c.close * k + e * (1 - k);
+    if (i >= n - 1) out.push({ time: c.time, value: e });
+  });
+  return out;
+}
+
+/** Statut de fraîcheur, d'après l'âge de la dernière bougie. */
+export function freshness(lastTime: number | undefined, tfMin: number, live: boolean) {
+  if (live) return { label: "En direct", tone: "up" as const };
+  if (!lastTime) return { label: "Non connecté", tone: "down" as const };
+  const age = (Date.now() / 1000 - lastTime) / 60;
+  if (tfMin >= 1440) return age < 4 * 1440 ? { label: "Données du jour", tone: "up" as const } : { label: "Ancien", tone: "down" as const };
+  if (age <= tfMin + 3) return { label: "En direct", tone: "up" as const };
+  if (age <= tfMin + 25) return { label: `Différé ${Math.round(age - tfMin)} min`, tone: "gold" as const };
+  const d = new Date(lastTime * 1000);
+  return { label: `Marché fermé · ${d.toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}`, tone: "neutral" as const };
+}
+
+export function FreshDot({ label, tone }: { label: string; tone: "up" | "gold" | "down" | "neutral" }) {
+  return (
+    <span className={clsx("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset",
+      tone === "up" ? "bg-up/10 text-up ring-up/25" : tone === "gold" ? "bg-gold/10 text-gold ring-gold/25" : tone === "down" ? "bg-down/10 text-down ring-down/25" : "bg-panel-3 text-dim ring-line-2")}>
+      <span className={clsx("h-1.5 w-1.5 rounded-full", tone === "up" ? "live-dot bg-up" : tone === "gold" ? "bg-gold" : tone === "down" ? "bg-down" : "bg-mute")} />
+      {label}
+    </span>
+  );
+}
+
+export default function TradingChart({
+  asset, onAsset, tf: tfProp, onTf, markers, onMarkerClick, height = 460, title, favorites = FAVORITES, defaultMas = ["ema20", "ema50"],
+}: {
+  asset: string;
+  onAsset: (id: string) => void;
+  tf?: Timeframe;
+  onTf?: (tf: Timeframe) => void;
+  markers?: ChartMarker[];
+  onMarkerClick?: (id: string) => void;
+  height?: number;
+  title?: React.ReactNode;
+  favorites?: string[];
+  defaultMas?: string[];
+}) {
+  const [tfState, setTfState] = useState<Timeframe>(tfProp ?? "15m");
+  const tf = tfProp ?? tfState;
+  const setTf = (t: Timeframe) => { setTfState(t); onTf?.(t); };
+  const [mas, setMas] = useState<Set<string>>(new Set(defaultMas));
+  const [hover, setHover] = useState<Candle | null>(null);
+  const ins = BY_ID[asset];
+  const tfMin = TIMEFRAMES.find((t) => t.id === tf)!.min;
+  const { data, error, isLoading } = useApi<{ candles: Candle[]; source?: string }>(`/api/candles?id=${asset}&interval=${tf}`, tfMin <= 5 ? 10 : tfMin < 1440 ? 30 : 120);
+  const live = useBinanceTrade(ins?.binance);
+  const candles = useMemo(() => data?.candles || [], [data]);
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 30_000); return () => clearInterval(t); }, []);
+
+  const overlays = useMemo(() => MAS.filter((m) => mas.has(m.id) && candles.length > m.n).map((m) => ({ id: m.id, color: m.color, data: ema(candles, m.n) })), [candles, mas]);
+  const last = candles.at(-1);
+  const bar = hover ?? (last ? { ...last, close: live?.price ?? last.close } : null);
+  const prevClose = useMemo(() => {
+    if (!bar) return null;
+    const i = candles.findIndex((c) => c.time === bar.time);
+    return i > 0 ? candles[i - 1].close : bar.open;
+  }, [bar, candles]);
+  const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
+  const digits = Math.min(ins?.digits ?? 2, 5);
+  const fr = freshness(last?.time, tfMin, Boolean(live));
+
+  return (
+    <div className="flex flex-col">
+      {/* Barre d'outils */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+        {title}
+        <div className="flex flex-wrap items-center gap-1">
+          {favorites.map((id) => (
+            <button key={id} onClick={() => onAsset(id)}
+              className={clsx("rounded-md px-2 py-1 text-[11.5px] font-semibold transition-colors",
+                id === asset ? "bg-electric/30 text-white ring-1 ring-inset ring-electric-2/60" : "text-dim hover:bg-panel-2 hover:text-fg")}>
+              {BY_ID[id]?.name}
+            </button>
+          ))}
+          <AssetPicker value={asset} onChange={onAsset} />
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <div className="flex rounded-lg border border-line bg-panel-2 p-0.5">
+            {TIMEFRAMES.map((t) => (
+              <button key={t.id} onClick={() => setTf(t.id)}
+                className={clsx("num rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors", t.id === tf ? "bg-electric text-white shadow-[0_0_12px_-2px_rgba(52,50,199,.9)]" : "text-mute hover:text-fg")}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Légende OHLC + moyennes + statut */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-2 text-[11px]">
+        <span className="font-display text-[15px] text-fg">{ins?.name}</span>
+        {bar && (
+          <span className="num flex flex-wrap gap-x-2.5 text-mute">
+            <span>O <b className="font-semibold text-dim">{fmtNum(bar.open, digits)}</b></span>
+            <span>H <b className="font-semibold text-dim">{fmtNum(bar.high, digits)}</b></span>
+            <span>B <b className="font-semibold text-dim">{fmtNum(bar.low, digits)}</b></span>
+            <span>C <b className={clsx("font-semibold", (chg ?? 0) >= 0 ? "text-up" : "text-down")}>{fmtNum(bar.close, digits)}</b></span>
+            {chg != null && <b className={clsx("font-semibold", chg >= 0 ? "text-up" : "text-down")}>{fmtPct(chg)}</b>}
+          </span>
+        )}
+        <span className="flex items-center gap-1">
+          {MAS.map((m) => (
+            <button key={m.id} onClick={() => setMas((s) => { const n = new Set(s); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}
+              className={clsx("flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold transition-colors", mas.has(m.id) ? "text-fg" : "text-mute/70 line-through")}>
+              <span className="h-0.5 w-3 rounded" style={{ background: m.color }} />{m.label}
+            </button>
+          ))}
+        </span>
+        <span className="ml-auto flex items-center gap-2">
+          {data?.source && <span className="text-mute">Source {data.source}</span>}
+          <FreshDot {...fr} />
+        </span>
+      </div>
+
+      {error ? <div className="p-4"><ErrorState error={error} hint="Essaie une autre unité de temps : certaines sources n'ont pas tout l'historique intraday." /></div>
+        : isLoading && !candles.length ? <div style={{ height }} className="p-4"><Skeleton className="h-full" /></div>
+        : (
+          <PriceChart key={`${asset}-${tf}`} candles={candles} markers={markers} height={height} intraday={tfMin < 1440}
+            digits={Math.min(digits, 4)} live={live} overlays={overlays} onCrosshair={setHover} onMarkerClick={onMarkerClick} />
+        )}
+    </div>
+  );
+}

@@ -12,9 +12,9 @@ export interface Candle { time: number; open: number; high: number; low: number;
 export interface Series { symbol: string; price: number; prevClose: number; currency?: string; gmtoffset?: number; source?: string; candles: Candle[] }
 export interface Quote { symbol: string; price: number; change: number; changePct: number; spark: number[] }
 
-export const INTERVALS = ["1m", "5m", "15m", "30m", "60m", "1d", "1wk", "1mo"] as const;
+export const INTERVALS = ["1m", "3m", "5m", "15m", "30m", "60m", "4h", "1d", "1wk", "1mo"] as const;
 export type Interval = (typeof INTERVALS)[number];
-const MIN: Record<Interval, number> = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60, "1d": 1440, "1wk": 10080, "1mo": 43200 };
+const MIN: Record<Interval, number> = { "1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "60m": 60, "4h": 240, "1d": 1440, "1wk": 10080, "1mo": 43200 };
 
 // Correspondances par symbole Yahoo (clé historique des instruments)
 interface Map { cnbc?: string; kraken?: string; binance?: string; td?: string }
@@ -101,6 +101,7 @@ async function fromCnbc(symbol: string, iv: Interval): Promise<Series> {
   const ttl = ttlFor(iv);
   let cs: Candle[];
   if (iv === "1m") cs = await cnbcBars(s, "1D", ttl);
+  else if (iv === "3m") cs = aggregate(await cnbcBars(s, "1D", ttl), 3);
   else if (iv === "5m") cs = await cnbcBars(s, "5D", ttl);
   else if (MIN[iv] < 1440) cs = aggregate(await cnbcBars(s, "5D", ttl), MIN[iv]);
   else if (iv === "1d") cs = await cnbcBars(s, "1Y", ttl); // ~2 ans de journalier, à jour
@@ -110,7 +111,7 @@ async function fromCnbc(symbol: string, iv: Interval): Promise<Series> {
 }
 
 // --- Kraken --------------------------------------------------------------------------------
-const KR_IV: Partial<Record<Interval, number>> = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60, "1d": 1440, "1wk": 10080 };
+const KR_IV: Partial<Record<Interval, number>> = { "1m": 1, "3m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60, "4h": 240, "1d": 1440, "1wk": 10080 };
 async function fromKraken(symbol: string, iv: Interval): Promise<Series> {
   const pair = MAP[symbol]?.kraken;
   const k = KR_IV[iv] ?? (iv === "1mo" ? 10080 : undefined);
@@ -121,11 +122,12 @@ async function fromKraken(symbol: string, iv: Interval): Promise<Series> {
   const rows = (key ? d.result![key] : []) as [number, string, string, string, string, string, string, number][];
   let cs = rows.map((r) => ({ time: r[0], open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +r[6] }));
   if (iv === "1mo") cs = monthly(cs);
+  if (iv === "3m") cs = aggregate(cs, 3);
   return finish(symbol, cs, "Kraken");
 }
 
 // --- Binance (miroir public) ---------------------------------------------------------------
-const BN_IV: Record<Interval, string> = { "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "60m": "1h", "1d": "1d", "1wk": "1w", "1mo": "1M" };
+const BN_IV: Record<Interval, string> = { "1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "60m": "1h", "4h": "4h", "1d": "1d", "1wk": "1w", "1mo": "1M" };
 async function fromBinance(symbol: string, iv: Interval): Promise<Series> {
   const s = MAP[symbol]?.binance;
   if (!s) throw new Error("Binance : non couvert");
@@ -134,30 +136,32 @@ async function fromBinance(symbol: string, iv: Interval): Promise<Series> {
 }
 
 // --- Yahoo (dernier recours) ---------------------------------------------------------------
-const Y_RANGE: Record<Interval, string> = { "1m": "1d", "5m": "5d", "15m": "1mo", "30m": "1mo", "60m": "3mo", "1d": "3y", "1wk": "10y", "1mo": "max" };
+const Y_RANGE: Record<Interval, string> = { "1m": "1d", "3m": "1d", "5m": "5d", "15m": "1mo", "30m": "1mo", "60m": "3mo", "4h": "3mo", "1d": "3y", "1wk": "10y", "1mo": "max" };
 interface YRes { meta: { regularMarketPrice: number; chartPreviousClose?: number }; timestamp?: number[]; indicators: { quote: { open: (number | null)[]; high: (number | null)[]; low: (number | null)[]; close: (number | null)[]; volume: (number | null)[] }[] } }
 async function fromYahoo(symbol: string, iv: Interval): Promise<Series> {
-  const d = await fetchJson<{ chart: { result?: YRes[] } }>(`https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${iv}&range=${Y_RANGE[iv]}`, ttlFor(iv), 5000);
+  const yiv = iv === "3m" ? "1m" : iv === "4h" ? "60m" : iv;
+  const d = await fetchJson<{ chart: { result?: YRes[] } }>(`https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${yiv}&range=${Y_RANGE[iv]}`, ttlFor(iv), 5000);
   const r = d.chart.result?.[0];
   if (!r) throw new Error("Yahoo : réponse vide");
   const q = r.indicators.quote[0];
   const cs: Candle[] = [];
   (r.timestamp ?? []).forEach((t, i) => { const c = q.close[i]; if (c != null) cs.push({ time: t, open: q.open[i] ?? c, high: q.high[i] ?? c, low: q.low[i] ?? c, close: c, volume: q.volume[i] ?? 0 }); });
-  return finish(symbol, cs, "Yahoo", r.meta.chartPreviousClose);
+  return finish(symbol, iv === "3m" || iv === "4h" ? aggregate(cs, MIN[iv]) : cs, "Yahoo", r.meta.chartPreviousClose);
 }
 
 // --- Twelve Data (si clé) ------------------------------------------------------------------
-const TD_IV: Record<Interval, string> = { "1m": "1min", "5m": "5min", "15m": "15min", "30m": "30min", "60m": "1h", "1d": "1day", "1wk": "1week", "1mo": "1month" };
+const TD_IV: Record<Interval, string> = { "1m": "1min", "3m": "1min", "5m": "5min", "15m": "15min", "30m": "30min", "60m": "1h", "4h": "4h", "1d": "1day", "1wk": "1week", "1mo": "1month" };
 async function fromTwelveData(symbol: string, iv: Interval): Promise<Series> {
   const key = process.env.TWELVEDATA_API_KEY, td = MAP[symbol]?.td;
   if (!key || !td) throw new Error("Twelve Data : non configuré");
   const d = await fetchJson<{ values?: { datetime: string; open: string; high: string; low: string; close: string; volume?: string }[]; message?: string }>(
     `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(td)}&interval=${TD_IV[iv]}&outputsize=1000&order=ASC&apikey=${key}`, ttlFor(iv));
   if (!d.values?.length) throw new Error(d.message || "Twelve Data vide");
-  return finish(symbol, d.values.map((v) => ({
+  const tdc = d.values.map((v) => ({
     time: Math.floor(new Date(v.datetime.length === 10 ? v.datetime + "T00:00:00Z" : v.datetime.replace(" ", "T") + "Z").getTime() / 1000),
     open: +v.open, high: +v.high, low: +v.low, close: +v.close, volume: +(v.volume || 0),
-  })), "Twelve Data");
+  }));
+  return finish(symbol, iv === "3m" ? aggregate(tdc, 3) : tdc, "Twelve Data");
 }
 
 /** Bougies d'un instrument, première source disponible (ordre selon l'actif). */

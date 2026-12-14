@@ -15,6 +15,7 @@ const SOURCES = [
   { min: 15, iv: "15m", range: "1mo" },
   { min: 30, iv: "30m", range: "1mo" },
   { min: 60, iv: "60m", range: "1y" },
+  { min: 240, iv: "4h", range: "1y" },
   { min: 1440, iv: "1d", range: "20y" },
   { min: 10080, iv: "1wk", range: "max" },
   { min: 43200, iv: "1mo", range: "max" },

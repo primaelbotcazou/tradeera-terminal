@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { Badge } from "@/components/ui";
 import { BY_ID } from "@/lib/instruments";
 import { timeAgo } from "@/lib/format";
+import { marketRead } from "@/lib/trumpInsights";
 
 export interface TrumpItem {
   id: string; kind: "post" | "news"; title: string; text: string; link: string; date: string; source: string;
@@ -23,9 +24,20 @@ export function ScoreRing({ score }: { score: number }) {
   );
 }
 
-export function TrumpCard({ it, active, onClick, compact }: { it: TrumpItem; active?: boolean; onClick?: () => void; compact?: boolean }) {
+const ARROW = (d: number) => (d > 0 ? "▲" : d < 0 ? "▼" : "•");
+const DIR_CLS = (d: number) => (d > 0 ? "text-up" : d < 0 ? "text-down" : "text-mute");
+
+export function TrumpCard({ it, active, onClick, compact, repeats, withRead }: {
+  it: TrumpItem; active?: boolean; onClick?: () => void; compact?: boolean;
+  /** Autres médias qui rapportent la même information */
+  repeats?: TrumpItem[];
+  /** Ligne « lecture marché » sur l'or, le Nasdaq et l'EUR/USD */
+  withRead?: boolean;
+}) {
+  const read = withRead ? marketRead(it) : null;
   return (
-    <article onClick={onClick} className={clsx("group cursor-pointer border-b border-line/60 px-4 py-3 transition-colors hover:bg-panel-2", active && "bg-accent/[0.07]")}>
+    <article onClick={onClick} className={clsx("group relative cursor-pointer border-b border-line/60 px-4 py-3 transition-colors hover:bg-panel-2", active && "bg-electric/[0.12]")}>
+      {active && <span className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-accent shadow-[0_0_10px_var(--color-accent)]" />}
       <div className="flex gap-3">
         <ScoreRing score={it.score} />
         <div className="min-w-0 flex-1">
@@ -37,6 +49,24 @@ export function TrumpCard({ it, active, onClick, compact }: { it: TrumpItem; act
           </div>
           <p className={clsx("text-[12.5px] leading-snug text-fg", compact && "line-clamp-2")}>{it.title}</p>
           {!compact && it.text && it.kind === "post" && it.text !== it.title && <p className="mt-1 line-clamp-3 text-[11.5px] text-dim">{it.text}</p>}
+          {read && (
+            <div className={clsx("mt-2 rounded-md border px-2.5 py-1.5 text-[11px] leading-snug", read.catalyst ? "border-gold/30 bg-gold/[0.06]" : "border-line bg-panel-2/60")}>
+              <div className="mb-0.5 flex items-center gap-2">
+                <span className={clsx("text-[9.5px] font-bold uppercase tracking-wider", read.catalyst ? "text-gold" : "text-mute")}>{read.catalyst ? "Catalyseur" : "Lecture marché"}</span>
+                <span className="num ml-auto flex gap-2 text-[10px] font-semibold">
+                  <span className={DIR_CLS(read.gold)}>Or {ARROW(read.gold)}</span>
+                  <span className={DIR_CLS(read.nasdaq)}>Nasdaq {ARROW(read.nasdaq)}</span>
+                  <span className={DIR_CLS(read.eurusd)}>EUR/USD {ARROW(read.eurusd)}</span>
+                </span>
+              </div>
+              <p className="text-dim">{read.sentence}</p>
+            </div>
+          )}
+          {repeats && repeats.length > 0 && (
+            <p className="mt-1.5 text-[10.5px] text-mute" title={repeats.map((r) => `${r.source} : ${r.title}`).join("\n")}>
+              ↻ Même information reprise par {repeats.length} autre{repeats.length > 1 ? "s" : ""} média{repeats.length > 1 ? "s" : ""} ({[...new Set(repeats.map((r) => r.source))].slice(0, 3).join(", ")}{repeats.length > 3 ? "…" : ""})
+            </p>
+          )}
           {(it.themes.length > 0 || it.assets.length > 0) && (
             <div className="mt-2 flex flex-wrap items-center gap-1">
               {it.themes.map((t) => <span key={t.id} className="rounded bg-panel-3 px-1.5 py-0.5 text-[10px] text-dim">{t.label}</span>)}

@@ -24,7 +24,7 @@ const fmtTime = (t: number, intraday: boolean) => {
 };
 
 export default function PriceChart({
-  candles, markers = [], height = 420, digits = 2, live, showVolume = true, intraday = false, onMarkerClick, line = false, overlay,
+  candles, markers = [], height = 420, digits = 2, live, showVolume = true, intraday = false, onMarkerClick, line = false, overlay, overlays, onCrosshair,
 }: {
   candles: Candle[];
   markers?: ChartMarker[];
@@ -36,12 +36,17 @@ export default function PriceChart({
   onMarkerClick?: (id: string) => void;
   line?: boolean;
   overlay?: { time: number; value: number }[]; // ex : moyenne mobile
+  overlays?: { id: string; color: string; data: { time: number; value: number }[] }[]; // plusieurs moyennes mobiles
+  onCrosshair?: (bar: Candle | null) => void; // bougie survolée (null = sortie du graphique)
 }) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const main = useRef<ISeriesApi<"Candlestick"> | ISeriesApi<"Line"> | null>(null);
   const vol = useRef<ISeriesApi<"Histogram"> | null>(null);
   const ma = useRef<ISeriesApi<"Line"> | null>(null);
+  const extra = useRef(new Map<string, ISeriesApi<"Line">>());
+  const hoverCb = useRef(onCrosshair);
+  hoverCb.current = onCrosshair;
   const mk = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const lastBar = useRef<Candle | null>(null);
   const clickCb = useRef(onMarkerClick);
@@ -113,6 +118,14 @@ export default function PriceChart({
     c.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(layoutBadges));
     const ro = new ResizeObserver(() => requestAnimationFrame(layoutBadges));
     ro.observe(el.current);
+    c.subscribeCrosshairMove((p) => {
+      if (!hoverCb.current) return;
+      const d = p.time != null && main.current ? p.seriesData.get(main.current) as { open?: number; high?: number; low?: number; close?: number; value?: number } | undefined : undefined;
+      if (!d) return hoverCb.current(null);
+      const close = d.close ?? d.value ?? 0;
+      hoverCb.current({ time: p.time as number, open: d.open ?? close, high: d.high ?? close, low: d.low ?? close, close });
+    });
+    extra.current = new Map();
     c.subscribeClick((p) => {
       const id = p.hoveredObjectId;
       if (id && clickCb.current) clickCb.current(String(id));
@@ -133,12 +146,29 @@ export default function PriceChart({
     else (main.current as ISeriesApi<"Candlestick">).setData(data);
     vol.current?.setData(data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? "rgba(31,207,138,.28)" : "rgba(242,71,94,.28)" })));
     lastBar.current = { ...candles[candles.length - 1] };
+    // Peu de bougies (ex. 4 h sur un indice) : on les étale sur toute la largeur
+    if (data.length < 90) chart.current?.timeScale().fitContent();
     layoutBadges();
   }, [candles, line, intraday, showVolume]);
 
   useEffect(() => {
     ma.current?.setData((overlay || []).map((o) => ({ time: o.time as UTCTimestamp, value: o.value })));
   }, [overlay]);
+
+  useEffect(() => {
+    const c = chart.current;
+    if (!c) return;
+    const want = new Set((overlays || []).map((o) => o.id));
+    for (const [id, s] of extra.current) if (!want.has(id)) { c.removeSeries(s); extra.current.delete(id); }
+    for (const o of overlays || []) {
+      let s = extra.current.get(o.id);
+      if (!s) {
+        s = c.addSeries(LineSeries, { color: o.color, lineWidth: 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+        extra.current.set(o.id, s);
+      }
+      s.setData(o.data.map((d) => ({ time: d.time as UTCTimestamp, value: d.value })));
+    }
+  }, [overlays, digits, intraday, line, showVolume]);
 
   useEffect(() => {
     if (!mk.current) return;
