@@ -47,7 +47,9 @@ export function TrumpCard({ it, active, onClick, compact, repeats, withRead }: {
             <span className="text-mute">· {timeAgo(it.date)}</span>
             <Badge tone={levelTone[it.level]} className="ml-auto">{it.level}</Badge>
           </div>
-          <p className={clsx("text-[12.5px] leading-snug text-fg", compact && "line-clamp-2")}>{it.title}</p>
+          <p className={clsx("text-[12.5px] leading-snug text-fg", compact && "line-clamp-2")}>
+            {/^(view image|view video)$/i.test(it.title.trim()) ? <span className="italic text-dim">Image ou vidéo publiée, sans texte</span> : it.title}
+          </p>
           {!compact && it.text && it.kind === "post" && it.text !== it.title && <p className="mt-1 line-clamp-3 text-[11.5px] text-dim">{it.text}</p>}
           {read && (
             <div className={clsx("mt-2 rounded-md border px-2.5 py-1.5 text-[11px] leading-snug", read.catalyst ? "border-gold/30 bg-gold/[0.06]" : "border-line bg-panel-2/60")}>

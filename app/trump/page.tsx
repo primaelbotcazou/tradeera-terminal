@@ -14,6 +14,7 @@ import {
 } from "@/lib/trumpInsights";
 
 type Tz = "Europe/Paris" | "America/New_York";
+const IMAGE_ONLY = /^(view image|view video|\[?image\]?|\[?video\]?|)$/i;
 
 const dayLabel = (d: string, today: string) => {
   const diff = Math.round((Date.parse(d) - Date.parse(today)) / 864e5);
@@ -66,7 +67,8 @@ export default function TrumpPage() {
   const dayEvents = agenda.filter((e) => e.date === curDay && (keyOnly === "all" || EVENT_META[e.kind].key || e.filmed));
 
   const now = Date.now();
-  const lastPost = all.find((i) => i.kind === "post");
+  // Dernier post avec du texte (les posts « image seule » n'apportent rien au bandeau)
+  const lastPost = all.find((i) => i.kind === "post" && !IMAGE_ONLY.test(i.title.trim()));
   const nextEvent = agenda.find((e) => e.at != null && e.at > now && (EVENT_META[e.kind].key || e.filmed)) ?? agenda.find((e) => e.at != null && e.at > now);
   const lastPlace = [...agenda].reverse().find((e) => e.at != null && e.at <= now && e.location);
   const risk = useMemo(() => dayRisk(agenda, all, today), [agenda, all, today]);
@@ -74,13 +76,16 @@ export default function TrumpPage() {
   // Biais Trump sur 24 h pour les marchés Olinvest : somme des directions pondérées par l'impact
   const bias = useMemo(() => {
     const since = Date.now() - 24 * 3600e3;
-    const acc = { gold: 0, nasdaq: 0, eurusd: 0, n: 0 };
+    // Pour chaque marché : moyenne des directions pondérée par le score, sur les titres qui le concernent
+    // (+100 = tous les titres poussent dans le même sens, 0 = signaux contradictoires ou absents)
+    const acc = { gold: [0, 0], nasdaq: [0, 0], eurusd: [0, 0], n: 0 };
     for (const { main } of groups) {
       if (new Date(main.date).getTime() < since || main.score < 25) continue;
       const r = marketRead(main);
-      acc.gold += r.gold * main.score; acc.nasdaq += r.nasdaq * main.score; acc.eurusd += r.eurusd * main.score; acc.n++;
+      for (const k of ["gold", "nasdaq", "eurusd"] as const) if (r[k]) { acc[k][0] += r[k] * main.score; acc[k][1] += main.score; }
+      acc.n++;
     }
-    const norm = (v: number) => Math.max(-100, Math.min(100, v / 3));
+    const norm = ([s, w]: number[]) => (w ? (s / w) * 100 : 0);
     return { gold: norm(acc.gold), nasdaq: norm(acc.nasdaq), eurusd: norm(acc.eurusd), n: acc.n };
   }, [groups]);
 
@@ -219,18 +224,20 @@ export default function TrumpPage() {
           </Panel>
         </div>
 
+        {/* Sur grand écran, le fil prend exactement la hauteur de la colonne graphique */}
+        <div className="relative xl:min-h-0">
         <Panel
           title={<span className="flex items-center gap-2">Fil Trump <LiveDot /></span>}
           subtitle="Posts Truth Social et actualités, scorés selon leur potentiel d'impact"
           right={<FreshDot {...feedFresh} />}
           bodyClass="p-0"
-          className="xl:max-h-[calc(100vh-110px)]"
+          className="xl:absolute xl:inset-0"
         >
           <div className="flex items-center gap-2 border-b border-line px-4 py-2">
             <Segmented value={kind} onChange={setKind} size="xs" options={[{ value: "all", label: "Tout" }, { value: "post", label: "Ses posts" }, { value: "high", label: "Fort impact" }]} />
             <span className="ml-auto text-[10.5px] text-mute">{feed.length} éléments</span>
           </div>
-          <div className="max-h-[760px] overflow-y-auto">
+          <div className="max-h-[640px] overflow-y-auto xl:h-[calc(100%-41px)] xl:max-h-none">
             {error ? <div className="p-4"><ErrorState error={error} /></div> : isLoading && !data ? (
               <div className="space-y-3 p-4">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-24" />)}</div>
             ) : feed.length ? feed.map(({ main, repeats }) => (
@@ -239,6 +246,7 @@ export default function TrumpPage() {
             {data?.errors?.map((e) => <p key={e} className="px-4 py-2 text-[10.5px] text-down">{e}</p>)}
           </div>
         </Panel>
+        </div>
       </div>
 
       {/* Agenda + biais */}
