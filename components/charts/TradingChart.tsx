@@ -140,6 +140,8 @@ export default function TradingChart({
   const setTf = (t: Timeframe) => { setTfState(t); onTf?.(t); };
   const [mas, setMas] = useState<Set<string>>(new Set(defaultMas));
   const [hover, setHover] = useState<Candle | null>(null);
+  const [liveBar, setLiveBar] = useState<Candle | null>(null);
+  useEffect(() => setLiveBar(null), [asset, tf]);
   const ins = BY_ID[asset];
   const tfMin = TIMEFRAMES.find((t) => t.id === tf)!.min;
   const { data, error, isLoading } = useApi<{ candles: Candle[]; source?: string }>(`/api/candles?id=${asset}&interval=${tf}`, tfMin <= 5 ? 10 : tfMin < 1440 ? 30 : 120);
@@ -155,12 +157,14 @@ export default function TradingChart({
     ? smas.map((n, i) => ({ id: `sma${i}-${n}`, color: SMA_COLORS[i % SMA_COLORS.length], data: candles.length > n ? sma(candles, n) : [] }))
     : MAS.filter((m) => mas.has(m.id) && candles.length > m.n).map((m) => ({ id: m.id, color: m.color, data: ema(candles, m.n) })), [candles, mas, smas, minimal]);
   const last = candles.at(-1);
-  const bar = hover ?? (last ? { ...last, close: live?.price ?? last.close } : null);
+  const bar = hover ?? (liveBar && last && liveBar.time >= last.time ? liveBar : last ?? null);
   const prevClose = useMemo(() => {
     if (!bar) return null;
     const i = candles.findIndex((c) => c.time === bar.time);
-    return i > 0 ? candles[i - 1].close : bar.open;
-  }, [bar, candles]);
+    if (i > 0) return candles[i - 1].close;
+    // Bougie ouverte par le flux temps réel, pas encore dans l'historique
+    return i < 0 && last && bar.time > last.time ? last.close : bar.open;
+  }, [bar, candles, last]);
   const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
   const digits = Math.min(ins?.digits ?? 2, 5);
   const fr = freshness(last?.time, tfMin, rt.live);
@@ -249,7 +253,7 @@ export default function TradingChart({
         : isLoading && !candles.length ? <div style={{ height }} className="p-4"><Skeleton className="h-full" /></div>
         : (
           <PriceChart key={`${asset}-${tf}`} candles={candles} markers={markers} height={height} intraday={tfMin < 1440}
-            digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal} onCrosshair={setHover} onMarkerClick={onMarkerClick} barSeconds={tfMin * 60} countdown={rt.live} />
+            digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal} onCrosshair={setHover} onMarkerClick={onMarkerClick} barSeconds={tfMin * 60} countdown={rt.live} onBar={setLiveBar} />
         )}
     </div>
   );

@@ -24,7 +24,7 @@ const fmtTime = (t: number, intraday: boolean) => {
 };
 
 export default function PriceChart({
-  candles, markers = [], height = 420, digits = 2, live, showVolume = true, intraday = false, onMarkerClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false,
+  candles, markers = [], height = 420, digits = 2, live, showVolume = true, intraday = false, onMarkerClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false, onBar,
 }: {
   candles: Candle[];
   markers?: ChartMarker[];
@@ -40,6 +40,7 @@ export default function PriceChart({
   onCrosshair?: (bar: Candle | null) => void; // bougie survolée (null = sortie du graphique)
   barSeconds?: number; // durée d'une bougie : le flux temps réel ouvre une nouvelle bougie à chaque période
   countdown?: boolean; // compte à rebours de clôture de la bougie, sous l'étiquette du dernier prix
+  onBar?: (bar: Candle) => void; // bougie en cours, après chaque tick (légende OHLC)
 }) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -49,6 +50,8 @@ export default function PriceChart({
   const extra = useRef(new Map<string, ISeriesApi<"Line">>());
   const hoverCb = useRef(onCrosshair);
   hoverCb.current = onCrosshair;
+  const barCb = useRef(onBar);
+  barCb.current = onBar;
   const mk = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const lastBar = useRef<Candle | null>(null);
   const clickCb = useRef(onMarkerClick);
@@ -237,6 +240,7 @@ export default function PriceChart({
       bar = { ...b, close: t.price, high: Math.max(b.high, t.price), low: Math.min(b.low, t.price) };
     }
     lastBar.current = bar;
+    barCb.current?.(bar);
     if (line) (main.current as ISeriesApi<"Line">).update({ time: bar.time as UTCTimestamp, value: bar.close });
     else (main.current as ISeriesApi<"Candlestick">).update({ ...bar, time: bar.time as UTCTimestamp });
   }, [barSeconds, line]);
@@ -267,8 +271,8 @@ export default function PriceChart({
         lastKey = key;
         node.style.transform = `translateY(${Math.round(y) + 9}px)`;
         node.style.width = `${w}px`;
-        node.style.background = b.close >= b.open ? "rgba(31,207,138,.22)" : "rgba(242,71,94,.22)";
-        node.style.color = b.close >= b.open ? C.up : C.down;
+        node.style.background = b.close >= b.open ? "#0f5c42" : "#7a2433";
+        node.style.color = "#fff";
       }
       if (node.style.opacity !== "1") node.style.opacity = "1";
     };

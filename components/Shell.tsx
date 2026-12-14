@@ -72,10 +72,14 @@ export default function Shell({ children }: { children: ReactNode }) {
     img.src = src;
   }, []);
   // Version présentation : seuls les modules ouverts apparaissent dans la navigation
+  // L'édition est lue dans le cookie après le premier rendu : la marque et le menu restent masqués
+  // jusque-là, pour ne jamais montrer un instant ceux d'une autre édition
   const [edition, setEdition] = useState<Edition>("full");
+  const [known, setKnown] = useState(false);
   useEffect(() => {
     const v = document.cookie.split("; ").find((c) => c.startsWith(`${ACCESS_COOKIE}=`))?.split("=")[1];
     setEdition(editionOf(v));
+    setKnown(true);
   }, [path]);
   const full = edition === "full";
   const proto = edition === "proto";
@@ -89,7 +93,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         "fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-line bg-[#05071c]/95 backdrop-blur transition-transform lg:translate-x-0",
         open ? "translate-x-0" : "-translate-x-full",
       )}>
-        <div className="flex h-14 items-center gap-2.5 border-b border-line px-5">
+        <div className={clsx("flex h-14 items-center gap-2.5 border-b border-line px-5 transition-opacity", known ? "opacity-100" : "opacity-0")}>
           <div className="brand-grad relative grid h-9 w-9 place-items-center overflow-hidden rounded-lg ring-1 ring-electric-2/50 shadow-[0_0_24px_-4px_rgba(52,50,199,.9)]">
             <span className="font-display text-[20px] text-white">{brand.letter}</span>
             {/* Logo Olinvest : déposer le fichier dans public/logo.png pour l'afficher */}
@@ -100,7 +104,7 @@ export default function Shell({ children }: { children: ReactNode }) {
             <p className="-mt-0.5 mt-0.5 text-[10px] font-semibold uppercase tracking-[0.28em] text-accent">{brand.sub}</p>
           </div>
         </div>
-        <nav className="flex-1 space-y-0.5 p-3">
+        <nav className={clsx("flex-1 space-y-0.5 p-3 transition-opacity", known ? "opacity-100" : "opacity-0")}>
           <p className="px-3 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-mute">Modules</p>
           {nav.map((n) => {
             const active = n === current;
@@ -140,7 +144,7 @@ export default function Shell({ children }: { children: ReactNode }) {
             </button>
             <div className="ml-auto flex items-center gap-3"><Sessions />{full && <AlertCenter />}</div>
           </div>
-          {full && <TickerTape />}
+          {known && full && <TickerTape />}
         </header>
         <main className="flex-1 p-4 pb-24 lg:p-6 lg:pb-6">{children}</main>
         {/* Mobile : navigation basse façon application */}

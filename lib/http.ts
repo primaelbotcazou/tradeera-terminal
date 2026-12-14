@@ -27,7 +27,10 @@ export async function fetchText(url: string, revalidate = 60, timeoutMs = 12000,
     const res = await fetch(url, {
       headers: { "User-Agent": UA, Accept: "*/*", ...headers },
       signal: ctrl.signal,
-      next: { revalidate },
+      // Données de marché à durée de vie courte : pas de cache de données Next (il sert une version
+      // périmée, parfois de plusieurs dizaines de minutes, au premier appel après une pause) ;
+      // le cache mémoire `cached()` et le cache CDN des routes suffisent
+      ...(revalidate <= 900 ? { cache: "no-store" as const } : { next: { revalidate } }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status} sur ${new URL(url).host}`);
     return await res.text();
@@ -45,9 +48,9 @@ export async function fetchJson<T>(url: string, revalidate = 60, timeoutMs = 120
   return JSON.parse(await fetchText(url, revalidate, timeoutMs)) as T;
 }
 
-export function json(data: unknown, sMaxAge = 30) {
+export function json(data: unknown, sMaxAge = 30, swr = sMaxAge * 10) {
   return Response.json(data, {
-    headers: { "Cache-Control": `public, s-maxage=${sMaxAge}, stale-while-revalidate=${sMaxAge * 10}` },
+    headers: { "Cache-Control": `public, s-maxage=${sMaxAge}, stale-while-revalidate=${swr}` },
   });
 }
 

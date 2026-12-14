@@ -11,7 +11,9 @@ export async function GET(req: Request) {
   const interval = (INTERVALS as readonly string[]).includes(sp.get("interval") || "") ? (sp.get("interval") as Interval) : "1d";
   try {
     const s = await getSeries(ins.yahoo, interval);
-    return json({ id: ins.id, name: ins.name, digits: ins.digits, interval, ...s }, interval.endsWith("m") ? 10 : 120);
+    // Intraday : au plus ~15 s de retard côté CDN (la bougie en cours est animée par le flux temps réel)
+    return interval.endsWith("m") || interval === "4h" ? json({ id: ins.id, name: ins.name, digits: ins.digits, interval, ...s }, 5, 10)
+      : json({ id: ins.id, name: ins.name, digits: ins.digits, interval, ...s }, 120);
   } catch (e) {
     return jsonError(e);
   }
