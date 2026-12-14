@@ -141,7 +141,7 @@ export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | 
   if ((cotIndex >= 80 && commIndex <= 20) || (cotIndex <= 20 && commIndex >= 80))
     alerts.push({ kind: "divergence", tone: commIndex >= 80 ? "up" : "down", text: `Commerciaux à contre-courant (index ${Math.round(commIndex)}) : signal de retournement ${commIndex >= 80 ? "haussier" : "baissier"} des couvertures` });
   if (Math.abs(weekZ) >= 2)
-    alerts.push({ kind: "flow", tone: weekChange > 0 ? "up" : "down", text: `Mouvement inhabituel : ${weekChange > 0 ? "achats" : "ventes"} nets de ${Math.abs(weekChange).toLocaleString("fr-FR")} contrats (${weekZ > 0 ? "+" : ""}${weekZ.toFixed(1)} écarts-types)` });
+    alerts.push({ kind: "flow", tone: weekChange > 0 ? "up" : "down", text: `Mouvement inhabituel : ${weekChange > 0 ? "achats nets" : "ventes nettes"} de ${Math.abs(weekChange).toLocaleString("fr-FR")} contrats (${weekZ > 0 ? "+" : ""}${weekZ.toFixed(1)} écarts-types)` });
   if (prev && Math.sign(prev.specNet) !== Math.sign(latest.specNet) && latest.specNet !== 0)
     alerts.push({ kind: "flip", tone: latest.specNet > 0 ? "up" : "down", text: `Bascule : les spéculateurs passent net ${latest.specNet > 0 ? "acheteurs" : "vendeurs"}` });
 
