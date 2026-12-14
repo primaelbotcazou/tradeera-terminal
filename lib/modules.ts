@@ -18,5 +18,29 @@ export const ROADMAP: { date: string; title: string; modules: string[] }[] = [
   { date: "15 janv.", title: "Livraison", modules: ["Recette complète et mise en production"] },
 ];
 
-export const isModuleOpen = (href: string, full: boolean) =>
-  full || PRESENTATION_MODULES.some((m) => (m === "/" ? href === "/" : href === m || href.startsWith(m + "/")));
+// Trois éditions sur le même code :
+//  - "full"   : version complète (lien d'accès perso) ;
+//  - "client" : version présentation, modules ouverts au fil des points (PRESENTATION_MODULES) ;
+//  - "proto"  : prototype sous un autre nom, volontairement réduit (PROTO_MODULES).
+//    Ouvert avec /?acces=<clé prototype>, ou par défaut sur un projet Vercel séparé avec NEXT_PUBLIC_EDITION=prototype.
+export type Edition = "full" | "client" | "proto";
+
+/** Modules du prototype : graphique de base et Trump Monitor. */
+export const PROTO_MODULES = ["/chart", "/trump"];
+
+export const BRANDS: Record<Edition, { name: string; sub: string; title: string; letter: string }> = {
+  full: { name: "Olin", sub: "Terminal", title: "Olin Terminal", letter: "O" },
+  client: { name: "Olin", sub: "Terminal", title: "Olin Terminal", letter: "O" },
+  proto: { name: "Atlas", sub: "Markets", title: "Atlas Markets", letter: "A" },
+};
+
+const ENV_EDITION: Edition | null = process.env.NEXT_PUBLIC_EDITION === "prototype" ? "proto" : null;
+
+/** Édition à partir de la valeur du cookie d'accès (le projet Vercel du prototype force "proto"). */
+export const editionOf = (cookie: string | undefined): Edition =>
+  ENV_EDITION ?? (cookie === "full" ? "full" : cookie === "proto" ? "proto" : "client");
+
+const matches = (list: string[], href: string) => list.some((m) => (m === "/" ? href === "/" : href === m || href.startsWith(m + "/")));
+
+export const isModuleOpen = (href: string, edition: Edition) =>
+  edition === "full" || matches(edition === "proto" ? PROTO_MODULES : PRESENTATION_MODULES, href);

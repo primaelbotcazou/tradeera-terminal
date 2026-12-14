@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import clsx from "clsx";
 import type { PineScript, VelaHandle } from "@/components/charts/VelaTerminal";
 import { PINE_EXAMPLES } from "@/lib/vela/pineExamples";
+import { ACCESS_COOKIE, editionOf } from "@/lib/modules";
 
 const VelaTerminal = dynamic(() => import("@/components/charts/VelaTerminal").then((m) => m.VelaTerminal), { ssr: false });
 
@@ -34,6 +35,12 @@ export default function ChartPage() {
   const [scripts, setScripts] = useState<PineScript[] | null>(null);
   const [symbol, setSymbol] = useState("XAUUSD");
   const [open, setOpen] = useState(false);
+  // Prototype : graphique de base, sans le panneau d'indicateurs Pine
+  const [proto, setProto] = useState(false);
+  useEffect(() => {
+    const v = document.cookie.split("; ").find((c) => c.startsWith(`${ACCESS_COOKIE}=`))?.split("=")[1];
+    setProto(editionOf(v) === "proto");
+  }, []);
   const [sel, setSel] = useState<number | null>(null);
   const [name, setName] = useState("Mon indicateur");
   const [code, setCode] = useState(NEW_SCRIPT);
@@ -95,9 +102,9 @@ export default function ChartPage() {
             </button>
           ))}
         </div>
-        <button onClick={() => setOpen((o) => !o)} className={clsx("ml-auto rounded-md px-3 py-1.5 text-xs font-semibold", open ? "bg-panel-3 text-fg" : "btn-electric")}>
+        {!proto && <button onClick={() => setOpen((o) => !o)} className={clsx("ml-auto rounded-md px-3 py-1.5 text-xs font-semibold", open ? "bg-panel-3 text-fg" : "btn-electric")}>
           {open ? "Fermer" : "Mes indicateurs"}
-        </button>
+        </button>}
       </div>
 
       <div className="flex min-h-0 flex-1 gap-3">
@@ -105,7 +112,7 @@ export default function ChartPage() {
           {scripts && <VelaTerminal ref={chart} symbol={symbol} scripts={scripts} onSymbol={setSymbol} />}
         </div>
 
-        {open && scripts && (
+        {open && !proto && scripts && (
           <aside className="panel flex w-full max-w-[420px] shrink-0 flex-col overflow-hidden max-lg:absolute max-lg:inset-x-4 max-lg:bottom-4 max-lg:top-28 max-lg:z-30 max-lg:max-w-none">
             <div className="border-b border-line px-4 py-3">
               <h2 className="font-display text-[17px] text-fg">Mes indicateurs</h2>
