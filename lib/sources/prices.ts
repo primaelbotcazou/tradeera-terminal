@@ -96,13 +96,24 @@ async function cnbcBars(sym: string, range: string, ttl: number): Promise<Candle
     return { time, open: num(b.open) || c, high: num(b.high) || c, low: num(b.low) || c, close: c, volume: Number(b.volume) || 0 };
   });
 }
+/** Certaines séries minute (or et argent spot) ne donnent que la clôture : on reconstruit des bougies
+ *  avec l'ouverture = clôture précédente, pour obtenir de vrais corps au lieu de tirets. */
+function fillFlat(cs: Candle[]): Candle[] {
+  const flat = cs.filter((c) => c.open === c.high && c.high === c.low && c.low === c.close).length;
+  if (cs.length < 10 || flat / cs.length < 0.6) return cs;
+  return cs.map((c, i) => {
+    const open = i ? cs[i - 1].close : c.open;
+    return { ...c, open, high: Math.max(open, c.close, c.high), low: Math.min(open, c.close, c.low) };
+  });
+}
+
 async function fromCnbc(symbol: string, iv: Interval): Promise<Series> {
   const s = MAP[symbol]?.cnbc;
   if (!s) throw new Error("CNBC : symbole non couvert");
   const ttl = ttlFor(iv);
   let cs: Candle[];
-  if (iv === "1m") cs = await cnbcBars(s, "1D", ttl);
-  else if (iv === "3m") cs = aggregate(await cnbcBars(s, "1D", ttl), 3);
+  if (iv === "1m") cs = fillFlat(await cnbcBars(s, "1D", ttl));
+  else if (iv === "3m") cs = aggregate(fillFlat(await cnbcBars(s, "1D", ttl)), 3);
   else if (iv === "5m") cs = await cnbcBars(s, "5D", ttl);
   else if (MIN[iv] < 1440) cs = aggregate(await cnbcBars(s, "5D", ttl), MIN[iv]);
   else if (iv === "1d") cs = await cnbcBars(s, "1Y", ttl); // ~2 ans de journalier, à jour

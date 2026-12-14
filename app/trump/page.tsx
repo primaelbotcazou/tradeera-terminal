@@ -6,6 +6,7 @@ import { Panel, Segmented, Badge, Skeleton, ErrorState, Gauge, LiveDot } from "@
 import { type ChartMarker, type Candle } from "@/components/charts/PriceChart";
 import TradingChart, { FreshDot, TIMEFRAMES, type Timeframe } from "@/components/charts/TradingChart";
 import { BY_ID } from "@/lib/instruments";
+import { useEdition } from "@/lib/useEdition";
 import { TrumpCard, ScoreRing, type TrumpItem } from "@/components/widgets/Trump";
 import { fmtPct, tone, timeAgo } from "@/lib/format";
 import {
@@ -35,6 +36,7 @@ function StatCard({ label, children, foot, accent }: { label: string; children: 
 }
 
 export default function TrumpPage() {
+  const proto = useEdition() === "proto";
   const { data, error, isLoading } = useApi<{ items: TrumpItem[]; errors: string[] }>("/api/trump", 60);
   const { data: agendaRaw, error: aErr } = useApi<AgendaRaw[]>("/api/agenda", 600);
   const [kind, setKind] = useState<"all" | "post" | "high">("all");
@@ -198,7 +200,7 @@ export default function TrumpPage() {
       <div className="grid gap-4 xl:grid-cols-[1fr_420px]">
         <div className="min-w-0 space-y-4">
           <Panel bodyClass="p-0">
-            <TradingChart asset={asset} onAsset={setAsset} tf={tf} onTf={setTf} markers={markers} height={480}
+            <TradingChart asset={asset} onAsset={setAsset} tf={tf} onTf={setTf} markers={markers} height={480} minimal={proto}
               onMarkerClick={(id) => { const it = all.find((x) => x.id === id); if (it) setSel(it); }} />
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-4 py-2 text-[10.5px] text-mute">
               <span className="flex items-center gap-1.5"><span className="grid h-3.5 w-3.5 place-items-center rounded-full bg-gold text-[8px] font-bold text-white">T</span>Post de Trump</span>

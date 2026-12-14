@@ -35,6 +35,20 @@ const MAS = [
   { id: "ema200", label: "MME 200", n: 200, color: "rgba(176,132,255,.85)" },
 ];
 
+const SMA_PERIODS = [9, 20, 50, 100, 200];
+const SMA_COLORS = ["rgba(232,182,76,.95)", "rgba(120,161,245,.95)", "rgba(176,132,255,.9)"];
+
+function sma(cs: Candle[], n: number) {
+  const out: { time: number; value: number }[] = [];
+  let sum = 0;
+  cs.forEach((c, i) => {
+    sum += c.close;
+    if (i >= n) sum -= cs[i - n].close;
+    if (i >= n - 1) out.push({ time: c.time, value: sum / n });
+  });
+  return out;
+}
+
 function ema(cs: Candle[], n: number) {
   const k = 2 / (n + 1);
   const out: { time: number; value: number }[] = [];
@@ -69,7 +83,7 @@ export function FreshDot({ label, tone }: { label: string; tone: "up" | "gold" |
 }
 
 export default function TradingChart({
-  asset, onAsset, tf: tfProp, onTf, markers, onMarkerClick, height = 460, title, favorites = FAVORITES, defaultMas = ["ema20", "ema50"],
+  asset, onAsset, tf: tfProp, onTf, markers, onMarkerClick, height = 460, title, favorites = FAVORITES, defaultMas = ["ema20", "ema50"], minimal = false,
 }: {
   asset: string;
   onAsset: (id: string) => void;
@@ -81,6 +95,8 @@ export default function TradingChart({
   title?: React.ReactNode;
   favorites?: string[];
   defaultMas?: string[];
+  /** Version épurée (prototype) : pas d'indicateurs ni de volume, seulement des SMA à ajouter */
+  minimal?: boolean;
 }) {
   const [tfState, setTfState] = useState<Timeframe>(tfProp ?? "15m");
   const tf = tfProp ?? tfState;
@@ -98,7 +114,10 @@ export default function TradingChart({
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 30_000); return () => clearInterval(t); }, []);
 
-  const overlays = useMemo(() => MAS.filter((m) => mas.has(m.id) && candles.length > m.n).map((m) => ({ id: m.id, color: m.color, data: ema(candles, m.n) })), [candles, mas]);
+  const [smas, setSmas] = useState<number[]>([]);
+  const overlays = useMemo(() => minimal
+    ? smas.map((n, i) => ({ id: `sma${i}-${n}`, color: SMA_COLORS[i % SMA_COLORS.length], data: candles.length > n ? sma(candles, n) : [] }))
+    : MAS.filter((m) => mas.has(m.id) && candles.length > m.n).map((m) => ({ id: m.id, color: m.color, data: ema(candles, m.n) })), [candles, mas, smas, minimal]);
   const last = candles.at(-1);
   const bar = hover ?? (last ? { ...last, close: live?.price ?? last.close } : null);
   const prevClose = useMemo(() => {
@@ -149,6 +168,24 @@ export default function TradingChart({
             {chg != null && <b className={clsx("font-semibold", chg >= 0 ? "text-up" : "text-down")}>{fmtPct(chg)}</b>}
           </span>
         )}
+        {minimal ? (
+          <span className="flex flex-wrap items-center gap-1">
+            {smas.map((n, i) => (
+              <span key={i} className="flex items-center gap-1 rounded-md border border-line bg-panel-2 py-0.5 pl-1.5 pr-1 font-semibold">
+                <span className="h-0.5 w-3 rounded" style={{ background: SMA_COLORS[i % SMA_COLORS.length] }} />SMA
+                <select value={n} onChange={(e) => setSmas((l) => l.map((x, j) => (j === i ? Number(e.target.value) : x)))}
+                  className="num bg-transparent text-fg outline-none">
+                  {SMA_PERIODS.map((p) => <option key={p} value={p} className="bg-panel">{p}</option>)}
+                </select>
+                <button onClick={() => setSmas((l) => l.filter((_, j) => j !== i))} className="px-0.5 text-mute hover:text-down" aria-label="Retirer">×</button>
+              </span>
+            ))}
+            {smas.length < 3 && (
+              <button onClick={() => setSmas((l) => [...l, SMA_PERIODS.find((p) => !l.includes(p) && p >= 20) ?? 20])}
+                className="rounded-md border border-dashed border-line-2 px-2 py-0.5 font-semibold text-dim transition hover:border-accent hover:text-fg">+ SMA</button>
+            )}
+          </span>
+        ) : (
         <span className="flex items-center gap-1">
           {MAS.map((m) => (
             <button key={m.id} onClick={() => setMas((s) => { const n = new Set(s); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}
@@ -157,6 +194,7 @@ export default function TradingChart({
             </button>
           ))}
         </span>
+        )}
         <span className="ml-auto flex items-center gap-2">
           {data?.source && <span className="text-mute">Source {data.source}</span>}
           <FreshDot {...fr} />
@@ -167,7 +205,7 @@ export default function TradingChart({
         : isLoading && !candles.length ? <div style={{ height }} className="p-4"><Skeleton className="h-full" /></div>
         : (
           <PriceChart key={`${asset}-${tf}`} candles={candles} markers={markers} height={height} intraday={tfMin < 1440}
-            digits={Math.min(digits, 4)} live={live} overlays={overlays} onCrosshair={setHover} onMarkerClick={onMarkerClick} barSeconds={tfMin * 60} />
+            digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal} onCrosshair={setHover} onMarkerClick={onMarkerClick} barSeconds={tfMin * 60} />
         )}
     </div>
   );

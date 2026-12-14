@@ -5,6 +5,7 @@ import clsx from "clsx";
 import type { PineScript, VelaHandle } from "@/components/charts/VelaTerminal";
 import { PINE_EXAMPLES } from "@/lib/vela/pineExamples";
 import { ACCESS_COOKIE, editionOf } from "@/lib/modules";
+import TradingChart from "@/components/charts/TradingChart";
 
 const VelaTerminal = dynamic(() => import("@/components/charts/VelaTerminal").then((m) => m.VelaTerminal), { ssr: false });
 
@@ -90,6 +91,9 @@ export default function ChartPage() {
 
   const go = (s: string) => { setSymbol(s); chart.current?.setSymbol(s); };
 
+  // Prototype : graphique de base (bougies + SMA), sans l'espace de travail Vela ni ses indicateurs
+  if (proto) return <ProtoChart />;
+
   return (
     <div className="flex h-[calc(100dvh-13.5rem)] min-h-[460px] flex-col gap-3 lg:h-[calc(100dvh-7.5rem)] lg:min-h-[560px]">
       <div className="flex flex-wrap items-center gap-2">
@@ -163,5 +167,21 @@ export default function ChartPage() {
       </div>
 
     </div>
+  );
+}
+
+function ProtoChart() {
+  const [asset, setAsset] = useState("XAUUSD");
+  const [h, setH] = useState(560);
+  useEffect(() => {
+    const fit = () => setH(Math.max(420, window.innerHeight - 250));
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+  return (
+    <section className="panel fade-in min-w-0 overflow-hidden">
+      <TradingChart asset={asset} onAsset={setAsset} height={h} minimal />
+    </section>
   );
 }
