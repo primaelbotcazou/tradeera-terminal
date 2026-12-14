@@ -167,7 +167,8 @@ export default function TradingChart({
     // Bougie ouverte par le flux temps réel, pas encore dans l'historique
     return i < 0 && last && bar.time > last.time ? last.close : bar.open;
   }, [bar, candles, last]);
-  const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
+  const rawChg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
+  const chg = rawChg != null && Math.abs(rawChg) < 0.005 ? 0 : rawChg; // pas de « -0,00 % »
   const digits = Math.min(ins?.digits ?? 2, 5);
   const fr = freshness(last?.time, tfMin, rt.live);
   const flash = useFlash(hover ? undefined : live?.price);

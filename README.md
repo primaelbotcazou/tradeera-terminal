@@ -14,7 +14,11 @@ Terminal macro et positionnement pour Olinvest : thème sombre, données en dire
 | `/heatmap` | Heatmap multi-actifs (1J/1S/1M/3M/YTD), force relative des devises, matrice | Yahoo Finance |
 | `/seasonality` | Trajectoire saisonnière vs année en cours, rendements mensuels, % positifs, perf annuelle | Yahoo Finance (historique max) |
 
-Temps réel : crypto via websocket Binance (navigateur), autres actifs rafraîchis toutes les 10 à 30 s.
+Temps réel (graphique, `lib/useRealtime.ts`) : chaque transaction Binance pour la crypto ; or (PAXG) et EUR/USD (EUR/USDT)
+suivis au meilleur prix acheteur / vendeur de Binance, GBP, JPY, CHF, AUD et CAD via Kraken, le tout recalé en continu
+sur le spot ; indices et autres actifs cotés chaque seconde. Avec `NEXT_PUBLIC_FINNHUB_KEY`, le forex et les métaux
+passent sur les ticks OANDA de Finnhub (clé visible côté navigateur). Repli automatique sur la cotation chaque seconde
+si un websocket est bloqué.
 
 ## Lancer en local
 
