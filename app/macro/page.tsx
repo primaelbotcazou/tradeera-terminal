@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
 import { Panel, Segmented, Badge, Skeleton, ErrorState, Gauge } from "@/components/ui";
@@ -7,6 +7,7 @@ import PriceChart, { type ChartMarker, type Candle } from "@/components/charts/P
 import AssetPicker from "@/components/widgets/AssetPicker";
 import MacroWorld from "@/components/widgets/MacroWorld";
 import { BY_ID } from "@/lib/instruments";
+import { useEdition } from "@/lib/useEdition";
 import { fmtNum, fmtPct, tone, countdown } from "@/lib/format";
 
 type Kind = "CPI" | "NFP" | "UNRATE" | "PCE" | "GDP" | "FED";
@@ -23,6 +24,12 @@ const KINDS: { kind: Kind; short: string; color: string }[] = [
   { kind: "FED", short: "FED", color: "#f472b6" },
 ];
 const KMAP = Object.fromEntries(KINDS.map((k) => [k.kind, k])) as Record<Kind, (typeof KINDS)[number]>;
+
+// Titres ForexFactory correspondant à chaque indicateur (pour la prochaine publication)
+const NEXT_MATCH: Record<Kind, RegExp> = {
+  CPI: /^CPI (m\/m|y\/y)$/i, NFP: /Non-Farm Employment Change/i, UNRATE: /^Unemployment Rate$/i,
+  PCE: /Core PCE Price Index/i, GDP: /GDP q\/q/i, FED: /Federal Funds Rate/i,
+};
 
 const toneLabel = { hawkish: "Soutien USD", dovish: "Pression USD", neutral: "Neutre" } as const;
 const toneBadge = { hawkish: "up", dovish: "down", neutral: "neutral" } as const;
@@ -41,7 +48,11 @@ export default function MacroPage() {
 }
 
 function MacroUS() {
-  const [asset, setAsset] = useState("XAUUSD");
+  const edition = useEdition();
+  const [asset, setAssetState] = useState("XAUUSD");
+  // Actif dans l'adresse (?a=EURUSD) : lien partageable
+  useEffect(() => { const a = new URLSearchParams(window.location.search).get("a"); if (a && BY_ID[a]) setAssetState(a); }, []);
+  const setAsset = (a: string) => { setAssetState(a); const u = new URL(window.location.href); u.searchParams.set("a", a); window.history.replaceState(null, "", u); };
   const [active, setActive] = useState<Set<Kind>>(new Set(["CPI", "NFP", "FED", "PCE", "GDP"]));
   const [selected, setSelected] = useState<Release | null>(null);
   const ins = BY_ID[asset];
@@ -88,13 +99,14 @@ function MacroUS() {
         return { n: x.length, avg: x.length ? x.reduce((a, y) => a + y.re.day, 0) / x.length : null, up: x.length ? (x.filter((y) => y.re.day > 0).length / x.length) * 100 : null };
       };
       return {
-        kind: k.kind, color: k.color, label: macro?.releases.find((r) => r.kind === k.kind)?.label || k.short, n: rs.length,
+        kind: k.kind, color: k.color,
+        next: (cal || []).filter((e) => e.currency === "USD" && NEXT_MATCH[k.kind].test(e.title) && new Date(e.date).getTime() > Date.now()).sort((a, b) => a.date.localeCompare(b.date))[0] || null, label: macro?.releases.find((r) => r.kind === k.kind)?.label || k.short, n: rs.length,
         absMove: rs.length ? rs.reduce((a, y) => a + Math.abs(y.re.day), 0) / rs.length : null,
         hawk: side("hawkish"), dove: side("dovish"),
       };
     }).filter((x) => x.n > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candles, releases, active, macro]);
+  }, [candles, releases, active, macro, cal]);
   const avgDay = useMemo(() => {
     if (candles.length < 30) return null;
     const ch = candles.slice(1).map((c, i) => Math.abs((c.close - candles[i].close) / candles[i].close) * 100);
@@ -112,7 +124,7 @@ function MacroUS() {
       <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
         <Panel
           title={`${ins.name} · publications macro US`}
-          subtitle={macro ? (macro.exact ? "Dates de publication exactes (FRED/ALFRED)" : "Dates de publication estimées · ajoutez une clé FRED gratuite pour les dates exactes") : "Chargement…"}
+          subtitle={macro ? (macro.exact ? "Dates de publication exactes (FRED/ALFRED)" : `Dates de publication estimées${edition === "full" ? " · ajoutez une clé FRED gratuite pour les dates exactes" : ""}`) : "Chargement…"}
           bodyClass="p-0"
           right={<AssetPicker value={asset} onChange={setAsset} />}
         >
@@ -181,7 +193,8 @@ function MacroUS() {
                   <th className="px-2 text-right text-up">Soutien USD : var. moy.</th>
                   <th className="px-2 text-right text-up">% hausse</th>
                   <th className="px-2 text-right text-down">Pression USD : var. moy.</th>
-                  <th className="px-4 text-right text-down">% hausse</th>
+                  <th className="px-2 text-right text-down">% hausse</th>
+                  <th className="px-4 text-right">Prochaine</th>
                 </tr>
               </thead>
               <tbody className="num">
@@ -194,7 +207,10 @@ function MacroUS() {
                     <td className={clsx("px-2 text-right", tone(x.hawk.avg))}>{x.hawk.n ? fmtPct(x.hawk.avg) : "—"} <span className="text-[10px] text-mute">({x.hawk.n})</span></td>
                     <td className="px-2 text-right text-dim">{x.hawk.up == null ? "—" : `${Math.round(x.hawk.up)} %`}</td>
                     <td className={clsx("px-2 text-right", tone(x.dove.avg))}>{x.dove.n ? fmtPct(x.dove.avg) : "—"} <span className="text-[10px] text-mute">({x.dove.n})</span></td>
-                    <td className="px-4 text-right text-dim">{x.dove.up == null ? "—" : `${Math.round(x.dove.up)} %`}</td>
+                    <td className="px-2 text-right text-dim">{x.dove.up == null ? "—" : `${Math.round(x.dove.up)} %`}</td>
+                    <td className="whitespace-nowrap px-4 text-right font-sans text-[11px]" title={x.next ? `${x.next.title} · prévision ${x.next.forecast || "—"} · précédent ${x.next.previous || "—"}` : "Hors des 2 semaines couvertes par le calendrier"}>
+                      {x.next ? <span className="text-gold">{new Date(x.next.date).toLocaleString("fr-FR", { weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span> : <span className="text-mute">—</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -238,7 +254,7 @@ function MacroUS() {
           </ul>
         </Panel>
       </div>
-      <p className="text-[10.5px] text-mute">* date de publication estimée. Valeurs : FRED (Federal Reserve Bank of St. Louis). {fmtNum(releases.length, 0)} publications affichées.</p>
+      <p className="text-[10.5px] text-mute">* date de publication estimée. Sources : Bureau of Labor Statistics, BEA, Réserve fédérale (FRED). {fmtNum(releases.length, 0)} publications affichées.</p>
     </div>
   );
 }

@@ -13,7 +13,7 @@ interface Summary {
   market: { code: string; id: string; name: string; group: string };
   latest: CotPoint; weekChange: number; cotIndex: number; cotIndex26: number; commIndex: number; longPct: number; signal: string;
   alerts: { kind: string; tone: "up" | "down" | "neutral"; text: string }[]; weekZ: number;
-  report: "TFF" | "DIS" | null; detail: DetailCat[] | null; fundIndex: number | null; fundNet: number | null; fundChange: number | null;
+  report: "TFF" | "DIS" | null; detail: DetailCat[] | null; fundIndex: number | null; fundNet: number | null; fundChange: number | null; streak: number; oiChange: number;
 }
 type Row = Summary & { spark: number[] };
 type Detail = Summary & { history: CotPoint[] };
@@ -26,7 +26,7 @@ const PRICE_MAP: Record<string, { id: string; inverse?: boolean }> = {
   YM: { id: "DJI" }, VIX: { id: "VIX" }, BTC: { id: "BTCUSD" }, ZN: { id: "US10Y", inverse: true }, ZB: { id: "US10Y", inverse: true },
 };
 
-const ALERT_LABEL: Record<string, string> = { extreme_long: "Extrême long", extreme_short: "Extrême short", divergence: "Divergence", flow: "Flux inhabituel", flip: "Bascule", funds: "Fonds" };
+const ALERT_LABEL: Record<string, string> = { extreme_long: "Extrême long", extreme_short: "Extrême short", divergence: "Divergence", flow: "Flux inhabituel", flip: "Bascule", funds: "Fonds", streak: "Série" };
 const CAT_COLORS = ["#e8b64c", "#4c8dff", "#9b7bff", "#8a96a8"];
 
 const GROUPS = ["Tous", "Devises", "Métaux", "Énergie", "Indices", "Taux", "Crypto", "Agricoles"] as const;
@@ -56,7 +56,13 @@ function nextCotRelease() {
 export default function CotPage() {
   const { data, error, isLoading } = useApi<Row[]>("/api/cot", 1800);
   const [group, setGroup] = useState<(typeof GROUPS)[number]>("Tous");
-  const [sel, setSel] = useState("GOLD");
+  const [sel, setSelState] = useState("GOLD");
+  // Marché sélectionné dans l'adresse (?m=GOLD) : lien partageable et conservé au rechargement
+  useEffect(() => { const m = new URLSearchParams(window.location.search).get("m"); if (m) setSelState(m.toUpperCase()); }, []);
+  const setSel = (id: string) => {
+    setSelState(id);
+    const u = new URL(window.location.href); u.searchParams.set("m", id); window.history.replaceState(null, "", u);
+  };
   const [sort, setSort] = useState<"default" | "index" | "funds" | "change">("default");
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
@@ -102,9 +108,10 @@ export default function CotPage() {
             </button>))}
           </div>
         </Panel>
-        <Panel title="Lecture" subtitle="Comment interpréter">
-          <p className="text-[11.5px] leading-relaxed text-dim">
-            Le <span className="text-fg">COT Index</span> situe le net des spéculateurs (fonds) dans sa fourchette des 3 dernières années : au-dessus de 90, positionnement extrême long (risque de retournement), sous 10, extrême short. Les <span className="text-fg">commerciaux</span> (couverture) jouent souvent à contre-courant.
+        <Panel title="En bref" subtitle="Ce qu'il faut retenir du dernier rapport">
+          {!data ? <Skeleton className="h-28" /> : <Brief data={data} onSelect={setSel} />}
+          <p className="mt-2 text-[10.5px] leading-relaxed text-mute" title="Le COT Index situe le net d'une catégorie dans sa fourchette des 3 dernières années. Les commerciaux (couverture) jouent souvent à contre-courant.">
+            COT Index : 0 = position la plus courte sur 3 ans, 100 = la plus longue. Au-delà de 90 ou sous 10 : extrême.
           </p>
         </Panel>
       </div>
@@ -116,7 +123,7 @@ export default function CotPage() {
       >
         {!data ? <Skeleton className="m-4 h-24" /> : (() => {
           const list = data.flatMap((r) => (r.alerts || []).map((a) => ({ r, a })));
-          const order = ["extreme_long", "extreme_short", "funds", "divergence", "flip", "flow"];
+          const order = ["extreme_long", "extreme_short", "funds", "divergence", "flip", "streak", "flow"];
           list.sort((x, y) => order.indexOf(x.a.kind) - order.indexOf(y.a.kind));
           return list.length ? (
             <ul className="grid divide-line/60 md:grid-cols-2 xl:grid-cols-3">
@@ -144,7 +151,11 @@ export default function CotPage() {
           title="Positionnement des marchés"
           subtitle="Non-commerciaux (spéculateurs) · contrats futures"
           bodyClass="p-0"
-          right={<Segmented value={sort} onChange={setSort} size="xs" options={[{ value: "default", label: "Par classe" }, { value: "index", label: "COT Index" }, { value: "funds", label: "Fonds" }, { value: "change", label: "Variation" }]} />}
+          right={<div className="flex items-center gap-2">
+            <Segmented value={sort} onChange={setSort} size="xs" options={[{ value: "default", label: "Par classe" }, { value: "index", label: "COT Index" }, { value: "funds", label: "Fonds" }, { value: "change", label: "Variation" }]} />
+            <button onClick={() => exportCsv(rows)} disabled={!rows.length} title="Télécharger le tableau (CSV, ouvrable dans Excel)"
+              className="rounded-md px-2 py-1 text-[11px] font-medium text-mute ring-1 ring-inset ring-line hover:text-fg disabled:opacity-40">CSV</button>
+          </div>}
         >
           <div className="flex gap-1 overflow-x-auto border-b border-line px-3 py-2">
             {GROUPS.map((g) => (
@@ -179,7 +190,10 @@ export default function CotPage() {
                         </div>
                       </td>
                       <td className={clsx("num px-2 text-right", tone(r.latest.specNet))}>{fmtSigned(r.latest.specNet)}</td>
-                      <td className={clsx("num px-2 text-right", tone(r.weekChange))}>{fmtSigned(r.weekChange)}</td>
+                      <td className={clsx("num px-2 text-right", tone(r.weekChange))}>
+                        {fmtSigned(r.weekChange)}
+                        {Math.abs(r.streak) >= 3 && <span className="ml-1 text-[9.5px] opacity-80" title={`${Math.abs(r.streak)} semaines consécutives ${r.streak > 0 ? "d'achats" : "de ventes"}`}>{r.streak > 0 ? "▲" : "▼"}{Math.abs(r.streak)}</span>}
+                      </td>
                       <td className="num px-2 text-right text-dim">{fmtNum(r.longPct, 0)}%</td>
                       <td className="px-2">
                         <div className="flex items-center gap-2">
@@ -305,7 +319,7 @@ function CotDetail({ id }: { id: string }) {
               <tbody className="num">
                 {data.detail!.map((c, i) => (
                   <tr key={c.name} className="border-t border-line/60" title={`${c.label} : ${fmtCompact(c.long)} long / ${fmtCompact(c.shortPos)} short`}>
-                    <td className="py-2 font-sans text-dim"><span className="mr-2 inline-block h-2 w-2 rounded-full" style={{ background: CAT_COLORS[i] }} />{c.name}</td>
+                    <td className="py-2 font-sans text-dim"><span className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-full" style={{ background: CAT_COLORS[i] }} />{c.name}</span></td>
                     <td className={clsx("whitespace-nowrap pl-3 text-right", tone(c.net))}>{fmtSigned(c.net)}</td>
                     <td className={clsx("whitespace-nowrap pl-3 text-right", tone(c.change))}>{fmtSigned(c.change)}</td>
                     <td className="pl-3 text-right">{Math.round(c.index)}</td>
@@ -376,5 +390,55 @@ function SmartMoney({ data, sel, onSelect }: { data: Row[] | undefined; sel: str
       )}
       <p className="mt-3 text-[10.5px] leading-relaxed text-mute">À droite du centre : fonds plus acheteurs que d&apos;habitude sur 3 ans ; à gauche : plus vendeurs. Au-delà de 80 ou sous 20, le positionnement est tendu et un retournement devient plus probable. Dernière colonne : variation de la semaine.</p>
     </Panel>
+  );
+}
+
+function exportCsv(rows: Row[]) {
+  const head = ["Marché", "Classe", "Date", "Net spéculateurs", "Var. hebdo", "% long", "COT Index 3 ans", "COT Index 26 sem.", "Index commerciaux", "Net fonds", "Var. fonds", "Index fonds", "Série (semaines)", "Open interest", "Signal"];
+  const cell = (v: unknown) => { const t = v == null ? "" : typeof v === "number" ? String(Math.round(v * 100) / 100).replace(".", ",") : String(v); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const lines = rows.map((r) => [r.market.name, r.market.group, r.latest.date, r.latest.specNet, r.weekChange, r.longPct, r.cotIndex, r.cotIndex26, r.commIndex, r.fundNet, r.fundChange, r.fundIndex, r.streak, r.latest.oi, r.signal].map(cell).join(";"));
+  // BOM UTF-8 + séparateur « ; » : ouverture directe dans Excel en français
+  const blob = new Blob(["\ufeff" + [head.join(";"), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `cot-${rows[0]?.latest.date || "rapport"}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// Synthèse automatique du rapport : plus gros achats et ventes des fonds, séries, extrêmes, biais sur le dollar
+function Brief({ data, onSelect }: { data: Row[]; onSelect: (id: string) => void }) {
+  const items = useMemo(() => {
+    const out: { id?: string; tone: "up" | "down" | "neutral"; text: string }[] = [];
+    // Variation rapportée à l'open interest, pour comparer des marchés de tailles différentes
+    const flow = (r: Row) => (r.fundChange ?? r.weekChange) / Math.max(1, r.latest.oi);
+    const byFlow = [...data].sort((a, b) => flow(b) - flow(a));
+    const buy = byFlow[0], sell = byFlow.at(-1);
+    const who = (r: Row) => (r.fundChange != null ? "des fonds" : "des spéculateurs");
+    if (buy && flow(buy) > 0) out.push({ id: buy.market.id, tone: "up", text: `Plus gros achat ${who(buy)} : ${buy.market.name} (${fmtSigned(buy.fundChange ?? buy.weekChange)} contrats)` });
+    if (sell && flow(sell) < 0) out.push({ id: sell.market.id, tone: "down", text: `Plus grosse vente ${who(sell)} : ${sell.market.name} (${fmtSigned(sell.fundChange ?? sell.weekChange)} contrats)` });
+    const streak = [...data].sort((a, b) => Math.abs(b.streak) - Math.abs(a.streak))[0];
+    if (streak && Math.abs(streak.streak) >= 3) out.push({ id: streak.market.id, tone: streak.streak > 0 ? "up" : "down", text: `${streak.market.name} : ${Math.abs(streak.streak)} semaines de suite ${streak.streak > 0 ? "à l'achat" : "à la vente"}` });
+    const fx = data.filter((r) => r.market.group === "Devises" && !["DXY", "MXN"].includes(r.market.id));
+    const idx = (r: Row) => r.fundIndex ?? r.cotIndex;
+    if (fx.length) {
+      const longs = fx.filter((r) => idx(r) > 50).length;
+      out.push({ tone: longs > fx.length / 2 ? "down" : longs < fx.length / 2 ? "up" : "neutral", text: `Dollar : les fonds sont plus acheteurs que d'habitude sur ${longs} devise${longs > 1 ? "s" : ""} sur ${fx.length} (biais ${longs > fx.length / 2 ? "baissier" : longs < fx.length / 2 ? "haussier" : "neutre"} USD)` });
+    }
+    const ext = data.filter((r) => r.cotIndex >= 90 || r.cotIndex <= 10).length;
+    if (ext) out.push({ tone: "neutral", text: `${ext} marché${ext > 1 ? "s" : ""} en positionnement extrême` });
+    return out;
+  }, [data]);
+  return (
+    <ul className="space-y-1.5">
+      {items.map((it, i) => (
+        <li key={i}>
+          <button disabled={!it.id} onClick={() => it.id && onSelect(it.id)} className="flex w-full items-start gap-2 text-left text-[11.5px] leading-snug text-dim enabled:hover:text-fg">
+            <span className={clsx("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", it.tone === "up" ? "bg-up" : it.tone === "down" ? "bg-down" : "bg-gold")} />
+            {it.text}
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

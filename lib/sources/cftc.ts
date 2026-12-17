@@ -99,10 +99,12 @@ export interface CotSummary {
   fundIndex: number | null; // COT Index 3 ans des fonds (fonds à levier ou managed money)
   fundNet: number | null;
   fundChange: number | null;
+  streak: number; // semaines consécutives d'achats (>0) ou de ventes (<0) des fonds (ou des spéculateurs à défaut)
+  oiChange: number; // variation hebdo de l'open interest
   history: CotPoint[]; // du plus ancien au plus récent
 }
 
-export interface CotAlert { kind: "extreme_long" | "extreme_short" | "divergence" | "flow" | "flip" | "funds"; tone: "up" | "down" | "neutral"; text: string }
+export interface CotAlert { kind: "extreme_long" | "extreme_short" | "divergence" | "flow" | "flip" | "funds" | "streak"; tone: "up" | "down" | "neutral"; text: string }
 
 const n = (s: string) => Number(s) || 0;
 const WEEKS_3Y = 156;
@@ -226,7 +228,20 @@ export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | 
       alerts.push({ kind: "funds", tone: f.index >= 95 ? "up" : "down", text: `${f.name} au ${f.index >= 95 ? "plus long" : "plus court"} de leurs 3 ans (index ${Math.round(f.index)}, net ${f.net > 0 ? "+" : ""}${f.net.toLocaleString("fr-FR")} contrats)` });
   }
 
+  // Série de semaines dans le même sens : fonds du rapport détaillé si disponible, sinon spéculateurs Legacy
+  const main = history.map((h) => (detail && h.cats ? h.cats[0][0] - h.cats[0][1] : h.specNet));
+  let streak = 0;
+  for (let i = main.length - 1; i > 0; i--) {
+    const d = Math.sign(main[i] - main[i - 1]);
+    if (!d || (streak && Math.sign(streak) !== d)) break;
+    streak += d;
+  }
+  if (Math.abs(streak) >= 4)
+    alerts.push({ kind: "streak", tone: streak > 0 ? "up" : "down", text: `${Math.abs(streak)}e semaine consécutive ${streak > 0 ? "d'achats" : "de ventes"} des ${detail ? detail[0].name.toLowerCase() : "spéculateurs"}` });
+  const oiChange = prev ? latest.oi - prev.oi : 0;
+
   return {
+    streak, oiChange,
     market, latest, weekChange, cotIndex, cotIndex26, commIndex, longPct, signal, alerts, weekZ,
     report: detail ? report : null, detail,
     fundIndex: detail?.[0].index ?? null, fundNet: detail?.[0].net ?? null, fundChange: detail?.[0].change ?? null,
