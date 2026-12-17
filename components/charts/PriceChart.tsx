@@ -16,11 +16,14 @@ const C = { up: "#1fcf8a", down: "#f2475e", grid: "rgba(120,161,245,.06)", text:
 
 type BadgePos = { id: string; x: number; y: number; top: number; m: ChartMarker; count: number };
 
+// L'axe du temps de lightweight-charts est en UTC : en intraday, on décale chaque bougie de l'écart
+// du fuseau du navigateur pour afficher l'heure locale (heure de Paris), comme TradingView.
+const toLocal = (t: number) => t - new Date(t * 1000).getTimezoneOffset() * 60;
 const fmtTime = (t: number, intraday: boolean) => {
   const d = new Date(t * 1000);
   return intraday
-    ? d.toLocaleString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" });
+    ? d.toLocaleString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })
+    : d.toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 };
 
 export default function PriceChart({
@@ -57,6 +60,10 @@ export default function PriceChart({
   const clickCb = useRef(onMarkerClick);
   clickCb.current = onMarkerClick;
   const shown = useRef<Candle[]>([]);
+  // Heure affichée (décalée) → heure réelle de la bougie, pour la légende OHLC au survol
+  const realOf = useRef(new Map<number, number>());
+  const tx = useCallback((t: number) => (intraday ? toLocal(t) : t), [intraday]);
+  const fitted = useRef(false);
   const markersRef = useRef(markers);
   markersRef.current = markers;
   const [badges, setBadges] = useState<BadgePos[]>([]);
@@ -64,10 +71,13 @@ export default function PriceChart({
   const [free, setFree] = useState(false);
   const pressed = useRef<{ x: number; y: number } | null>(null);
   // L'échelle se libère dès que l'utilisateur fait glisser le graphique (un simple clic ne change rien)
+  // Comme sur TradingView : un glissement horizontal garde l'échelle automatique, seul un glissement
+  // vertical marqué la libère
   const onDrag = (e: React.PointerEvent) => {
     if (!pressed.current) return;
     requestAnimationFrame(layoutBadges);
-    if (!free && Math.hypot(e.clientX - pressed.current.x, e.clientY - pressed.current.y) > 4) {
+    const dx = Math.abs(e.clientX - pressed.current.x), dy = Math.abs(e.clientY - pressed.current.y);
+    if (!free && dy > 14 && dy > dx * 1.2) {
       chart.current?.priceScale("right").applyOptions({ autoScale: false });
       setFree(true);
     }
@@ -92,7 +102,7 @@ export default function PriceChart({
     for (const m of [...list].sort((a, b) => a.time - b.time)) {
       if (m.time < times[0] || m.time > times[times.length - 1] + 86400 * 3) continue;
       const bar = bars[snapIdx(m.time)];
-      const x = c.timeScale().timeToCoordinate(bar.time as UTCTimestamp);
+      const x = c.timeScale().timeToCoordinate(tx(bar.time) as UTCTimestamp);
       const y = s.priceToCoordinate(bar.high);
       if (x == null || y == null) continue;
       const g = groups.find((o) => Math.abs(o.x - x) < 36);
@@ -104,7 +114,7 @@ export default function PriceChart({
       const m: ChartMarker = { ...top, badge: { ...top.badge!, title, active: g.items.some((i) => i.badge?.active) } };
       return { id: top.id || String(top.time), x: g.x, y: g.y, top: Math.max(4, g.y - 34), m, count: g.items.length };
     }));
-  }, []);
+  }, [tx]);
 
   // Création du graphique
   useEffect(() => {
@@ -114,12 +124,13 @@ export default function PriceChart({
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: C.text, fontFamily: "JetBrains Mono Variable, monospace", fontSize: 10, attributionLogo: false },
       grid: { vertLines: { visible: false }, horzLines: { color: C.grid } },
       crosshair: {
-        mode: CrosshairMode.Magnet,
+        mode: CrosshairMode.Normal,
         vertLine: { color: "rgba(120,161,245,.35)", width: 1, style: 3, labelBackgroundColor: "#1b2350" },
         horzLine: { color: "rgba(120,161,245,.35)", width: 1, style: 3, labelBackgroundColor: "#1b2350" },
       },
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: showVolume ? 0.2 : 0.06 } },
-      timeScale: { borderVisible: false, timeVisible: intraday, secondsVisible: false, rightOffset: 8, barSpacing: 9, minBarSpacing: 3 },
+      timeScale: { borderVisible: false, timeVisible: intraday, secondsVisible: false, rightOffset: 10, barSpacing: 8, minBarSpacing: 0.5, shiftVisibleRangeOnNewBar: true },
+      kineticScroll: { mouse: true, touch: true },
       // Déplacement libre : glisser dans le graphique (horizontal et vertical), molette pour zoomer,
       // glisser sur l'échelle de prix pour étirer, double-clic sur une échelle pour la réinitialiser
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
@@ -150,13 +161,14 @@ export default function PriceChart({
       const d = p.time != null && main.current ? p.seriesData.get(main.current) as { open?: number; high?: number; low?: number; close?: number; value?: number } | undefined : undefined;
       if (!d) return hoverCb.current(null);
       const close = d.close ?? d.value ?? 0;
-      hoverCb.current({ time: p.time as number, open: d.open ?? close, high: d.high ?? close, low: d.low ?? close, close });
+      hoverCb.current({ time: realOf.current.get(p.time as number) ?? (p.time as number), open: d.open ?? close, high: d.high ?? close, low: d.low ?? close, close });
     });
     extra.current = new Map();
     c.subscribeClick((p) => {
       const id = p.hoveredObjectId;
       if (id && clickCb.current) clickCb.current(String(id));
     });
+    fitted.current = false;
     return () => { ro.disconnect(); c.remove(); chart.current = null; };
   }, [digits, intraday, line, showVolume, layoutBadges]);
 
@@ -165,31 +177,47 @@ export default function PriceChart({
     if (!main.current || !candles.length) return;
     // En intraday, les barres « plates » (marché fermé, O = H = B = C) font des tirets parasites : on les retire
     const src = intraday ? candles.filter((c, i) => i === candles.length - 1 || !(c.open === c.high && c.high === c.low && c.low === c.close)) : [...candles];
-    const data = src.map((c) => ({ ...c, time: c.time as UTCTimestamp }));
+    const real = src.map((c) => ({ ...c }));
     // La bougie en cours a été construite tick par tick : on garde ses extrêmes au rechargement,
     // et on conserve une bougie ouverte par le flux que la source n'a pas encore publiée
-    const prev = lastBar.current, tail = data[data.length - 1];
+    const prev = lastBar.current, tail = real[real.length - 1];
     if (prev && tail && !line) {
       if (prev.time === tail.time) Object.assign(tail, { high: Math.max(tail.high, prev.high), low: Math.min(tail.low, prev.low) });
-      else if (barSeconds && prev.time > tail.time && prev.time - tail.time <= barSeconds * 2) { data.push({ ...prev, time: prev.time as UTCTimestamp }); src.push(prev); }
+      else if (barSeconds && prev.time > tail.time && prev.time - tail.time <= barSeconds * 2) { real.push({ ...prev }); src.push(prev); }
     }
     shown.current = src;
+    // Heure locale à l'écran (une heure en double au passage à l'heure d'hiver est écartée)
+    const map = new Map<number, number>();
+    const data: (Candle & { time: UTCTimestamp })[] = [];
+    for (const c of real) {
+      const t = tx(c.time);
+      if (data.length && t <= data[data.length - 1].time) continue;
+      map.set(t, c.time);
+      data.push({ ...c, time: t as UTCTimestamp });
+    }
+    realOf.current = map;
     const hasVol = data.some((d) => (d.volume || 0) > 0);
     chart.current?.priceScale("right").applyOptions({ scaleMargins: { top: 0.14, bottom: showVolume && hasVol ? 0.2 : 0.06 } });
     if (line) (main.current as ISeriesApi<"Line">).setData(data.map((d) => ({ time: d.time, value: d.close })));
     else (main.current as ISeriesApi<"Candlestick">).setData(data);
     vol.current?.setData(data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? "rgba(31,207,138,.28)" : "rgba(242,71,94,.28)" })));
-    lastBar.current = { ...data[data.length - 1], time: data[data.length - 1].time as number };
+    lastBar.current = { ...real[real.length - 1] };
     // Après un rechargement des bougies, on réapplique la dernière cotation temps réel si elle est plus récente
     if (liveRef.current) applyLive(liveRef.current);
-    // Peu de bougies (ex. 4 h sur un indice) : on les étale sur toute la largeur
-    if (data.length < 90) chart.current?.timeScale().fitContent();
+    // Cadrage initial seulement : les rechargements suivants (toutes les 10 à 30 s) ne touchent plus
+    // au zoom ni au défilement choisis par l'utilisateur
+    if (!fitted.current) {
+      fitted.current = true;
+      const ts = chart.current?.timeScale();
+      if (data.length < 90) ts?.fitContent();
+      else ts?.setVisibleLogicalRange({ from: data.length - 150, to: data.length + 10 });
+    }
     layoutBadges();
-  }, [candles, line, intraday, showVolume]);
+  }, [candles, line, intraday, showVolume, tx]);
 
   useEffect(() => {
-    ma.current?.setData((overlay || []).map((o) => ({ time: o.time as UTCTimestamp, value: o.value })));
-  }, [overlay]);
+    ma.current?.setData((overlay || []).map((o) => ({ time: tx(o.time) as UTCTimestamp, value: o.value })));
+  }, [overlay, tx]);
 
   useEffect(() => {
     const c = chart.current;
@@ -202,9 +230,10 @@ export default function PriceChart({
         s = c.addSeries(LineSeries, { color: o.color, lineWidth: 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
         extra.current.set(o.id, s);
       }
-      s.setData(o.data.map((d) => ({ time: d.time as UTCTimestamp, value: d.value })));
+      let last = -Infinity;
+      s.setData(o.data.flatMap((d) => { const t = tx(d.time); if (t <= last) return []; last = t; return [{ time: t as UTCTimestamp, value: d.value }]; }));
     }
-  }, [overlays, digits, intraday, line, showVolume]);
+  }, [overlays, digits, intraday, line, showVolume, tx]);
 
   useEffect(() => {
     if (!mk.current) return;
@@ -218,11 +247,11 @@ export default function PriceChart({
     const ms = markers
       .filter((m) => !m.badge)
       .filter((m) => sorted.length && m.time >= sorted[0] && m.time <= sorted[sorted.length - 1] + 86400 * 3)
-      .map((m) => ({ ...m, time: snap(m.time) as UTCTimestamp }))
+      .map((m) => ({ ...m, time: tx(snap(m.time)) as UTCTimestamp }))
       .sort((a, b) => a.time - b.time) as SeriesMarker<Time>[];
     mk.current.setMarkers(ms);
     layoutBadges();
-  }, [markers, candles]);
+  }, [markers, candles, tx]);
 
   // Mise à jour temps réel : la bougie en cours bouge à chaque cotation, et une nouvelle bougie
   // s'ouvre quand la période est écoulée (unités intraday jusqu'à 4 h)
@@ -241,9 +270,13 @@ export default function PriceChart({
     }
     lastBar.current = bar;
     barCb.current?.(bar);
-    if (line) (main.current as ISeriesApi<"Line">).update({ time: bar.time as UTCTimestamp, value: bar.close });
-    else (main.current as ISeriesApi<"Candlestick">).update({ ...bar, time: bar.time as UTCTimestamp });
-  }, [barSeconds, line]);
+    const at = tx(bar.time);
+    realOf.current.set(at, bar.time);
+    try {
+      if (line) (main.current as ISeriesApi<"Line">).update({ time: at as UTCTimestamp, value: bar.close });
+      else (main.current as ISeriesApi<"Candlestick">).update({ ...bar, time: at as UTCTimestamp });
+    } catch { /* bougie plus ancienne que la dernière affichée (changement d'heure) : ignorée */ }
+  }, [barSeconds, line, tx]);
   const liveRef = useRef(live);
   liveRef.current = live;
   useEffect(() => { if (live) applyLive(live); }, [live, applyLive]);

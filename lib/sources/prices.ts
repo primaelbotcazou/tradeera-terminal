@@ -50,30 +50,84 @@ const deadline = <T,>(p: Promise<T>, ms: number, label: string) =>
   Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${label} : délai dépassé`)), ms))]);
 const ttlFor = (iv: Interval) => (MIN[iv] <= 5 ? 20 : MIN[iv] < 1440 ? 60 : 900);
 
-/** Regroupe des bougies en bougies de `min` minutes (alignées sur l'heure UTC). */
-function aggregate(cs: Candle[], min: number): Candle[] {
-  const span = min * 60;
+// --- Séances et fuseaux horaires ---------------------------------------------------------
+// Pour coller à TradingView, les bougies de 1 h, 4 h et journalières suivent la séance de chaque
+// marché (et non minuit UTC) : forex à 17 h New York, or, argent et pétrole à 18 h New York,
+// actions US à 9 h 30 New York, indices européens et japonais à l'ouverture locale.
+interface Session { tz: string; h: number; m: number; /** journalier : la séance commence la veille (marchés 24 h) */ overnight: boolean }
+const FX_S: Session = { tz: "America/New_York", h: 17, m: 0, overnight: true };
+const METAL_S: Session = { tz: "America/New_York", h: 18, m: 0, overnight: true };
+const US_S: Session = { tz: "America/New_York", h: 9, m: 30, overnight: false };
+const EU_S: Session = { tz: "Europe/Paris", h: 9, m: 0, overnight: false };
+const UTC_S: Session = { tz: "UTC", h: 0, m: 0, overnight: false };
+const SESSION: Record<string, Session> = {
+  "GC=F": METAL_S, "SI=F": METAL_S, "CL=F": METAL_S, "NG=F": METAL_S, "HG=F": METAL_S,
+  "^GSPC": US_S, "^NDX": US_S, "^DJI": US_S, "^VIX": US_S,
+  "^GDAXI": EU_S, "^FCHI": EU_S, "^FTSE": { tz: "Europe/London", h: 8, m: 0, overnight: false },
+  "^N225": { tz: "Asia/Tokyo", h: 9, m: 0, overnight: false },
+};
+const sessionOf = (symbol: string): Session => SESSION[symbol] ?? (symbol.endsWith("-USD") ? UTC_S : FX_S);
+
+const offCache = new Map<string, number>();
+/** Décalage (secondes) du fuseau `tz` par rapport à UTC à l'instant t, heure d'été comprise. */
+function tzOffset(tz: string, t: number): number {
+  if (tz === "UTC") return 0;
+  const hourKey = `${tz}:${Math.floor(t / 3600)}`;
+  const hit = offCache.get(hourKey);
+  if (hit != null) return hit;
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(new Date(t * 1000)).map((x) => [x.type, Number(x.value)]));
+  const off = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - Math.floor(t);
+  if (offCache.size > 5000) offCache.clear();
+  offCache.set(hourKey, off);
+  return off;
+}
+
+/** Début de la bougie de `min` minutes qui contient t, calée sur l'ouverture de séance. */
+function bucketStart(t: number, min: number, s: Session): number {
+  const span = min * 60, off = tzOffset(s.tz, t), local = t + off;
+  const anchor = min >= 60 ? s.h * 3600 + s.m * 60 : 0;
+  return Math.floor((local - anchor) / span) * span + anchor - off;
+}
+/** Date (00:00 UTC) de la séance qui contient t : pour le forex et l'or, la séance qui commence
+ *  à 17 h / 18 h New York porte la date du lendemain, comme sur TradingView. */
+function sessionDay(t: number, s: Session): number {
+  const local = t + tzOffset(s.tz, t) + (s.overnight ? 86400 - (s.h * 3600 + s.m * 60) : 0);
+  return Math.floor(local / 86400) * 86400;
+}
+
+function merge(out: Candle[], c: Candle, t: number) {
+  const cur = out[out.length - 1];
+  if (cur && cur.time === t) { cur.high = Math.max(cur.high, c.high); cur.low = Math.min(cur.low, c.low); cur.close = c.close; cur.volume += c.volume; }
+  else out.push({ ...c, time: t });
+}
+/** Regroupe des bougies en bougies de `min` minutes, calées sur la séance du marché. */
+function aggregate(cs: Candle[], min: number, s: Session = UTC_S): Candle[] {
   const out: Candle[] = [];
-  for (const c of cs) {
-    const t = Math.floor(c.time / span) * span;
-    const cur = out[out.length - 1];
-    if (cur && cur.time === t) { cur.high = Math.max(cur.high, c.high); cur.low = Math.min(cur.low, c.low); cur.close = c.close; cur.volume += c.volume; }
-    else out.push({ ...c, time: t });
-  }
+  for (const c of cs) merge(out, c, bucketStart(c.time, min, s));
+  return out;
+}
+/** Bougies journalières (une par séance) à partir de bougies intraday. */
+function dailyFrom(cs: Candle[], s: Session): Candle[] {
+  const out: Candle[] = [];
+  for (const c of cs) merge(out, c, sessionDay(c.time, s));
+  return out;
+}
+/** Semaines commençant le lundi, à partir de bougies journalières. */
+function weekly(cs: Candle[]): Candle[] {
+  const out: Candle[] = [];
+  for (const c of cs) { const dow = (new Date(c.time * 1000).getUTCDay() + 6) % 7; merge(out, c, c.time - dow * 86400); }
   return out;
 }
 /** Regroupe des bougies hebdo/journalières en mois calendaires. */
 function monthly(cs: Candle[]): Candle[] {
   const out: Candle[] = [];
-  for (const c of cs) {
-    const d = new Date(c.time * 1000);
-    const t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000;
-    const cur = out[out.length - 1];
-    if (cur && cur.time === t) { cur.high = Math.max(cur.high, c.high); cur.low = Math.min(cur.low, c.low); cur.close = c.close; cur.volume += c.volume; }
-    else out.push({ ...c, time: t });
-  }
+  for (const c of cs) { const d = new Date(c.time * 1000); merge(out, c, Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000); }
   return out;
 }
+/** Journalier sans les samedis et dimanches (barres plates que TradingView n'affiche pas). */
+const weekdays = (cs: Candle[]) => cs.filter((c) => { const d = new Date(c.time * 1000).getUTCDay(); return d !== 0 && d !== 6; });
+
 function finish(symbol: string, candles: Candle[], source: string, prev?: number): Series {
   candles.sort((a, b) => a.time - b.time);
   const cs = candles.filter((c, i) => isFinite(c.close) && c.close > 0 && (i === 0 || c.time !== candles[i - 1].time));
@@ -96,34 +150,68 @@ async function cnbcBars(sym: string, range: string, ttl: number): Promise<Candle
     return { time, open: num(b.open) || c, high: num(b.high) || c, low: num(b.low) || c, close: c, volume: Number(b.volume) || 0 };
   });
 }
-/** Certaines séries minute (or et argent spot) ne donnent que la clôture : on reconstruit des bougies
- *  avec l'ouverture = clôture précédente, pour obtenir de vrais corps au lieu de tirets. */
-function fillFlat(cs: Candle[]): Candle[] {
-  const flat = cs.filter((c) => c.open === c.high && c.high === c.low && c.low === c.close).length;
-  if (cs.length < 10 || flat / cs.length < 0.6) return cs;
+
+// L'or et l'argent au comptant chez CNBC ne sont que des relevés de prix à la minute (pas de vrais
+// plus hauts / plus bas), horodatés avec environ 2 minutes de retard (mesuré le 17/12/2026 en
+// comparant au flux PAXG de Binance : corrélation maximale à +2 min). On recale l'heure, puis on
+// reconstruit des bougies continues : ouverture = clôture précédente, comme sur TradingView.
+const SNAPSHOT_LAG: Record<string, number> = { "XAU=": 120, "XAG=": 120 };
+
+/** Bougies d'un marché continu : l'ouverture reprend la clôture précédente (sauf trou de cotation). */
+function chain(cs: Candle[], maxGap: number): Candle[] {
   return cs.map((c, i) => {
-    const open = i ? cs[i - 1].close : c.open;
-    return { ...c, open, high: Math.max(open, c.close, c.high), low: Math.min(open, c.close, c.low) };
+    const p = cs[i - 1];
+    if (!p || c.time - p.time > maxGap) return c;
+    const open = p.close;
+    return { ...c, open, high: Math.max(open, c.high), low: Math.min(open, c.low) };
   });
+}
+/** Séries minute qui ne donnent que la clôture : vrais corps au lieu de tirets. */
+function fillFlat(cs: Candle[], force = false): Candle[] {
+  const flat = cs.filter((c) => c.open === c.high && c.high === c.low && c.low === c.close).length;
+  if (!force && (cs.length < 10 || flat / cs.length < 0.6)) return cs;
+  return chain(cs, 600);
+}
+
+/** Minute (2 derniers jours) et 5 minutes (10 jours) de CNBC, recousues en une seule série. */
+async function cnbcIntraday(sym: string, ttl: number): Promise<{ one: Candle[]; all: Candle[] }> {
+  const lag = SNAPSHOT_LAG[sym] ?? 0;
+  const [five, oneRaw] = await Promise.all([cnbcBars(sym, "5D", ttl), cnbcBars(sym, "1D", ttl).catch(() => [] as Candle[])]);
+  const one = fillFlat(oneRaw.map((c) => ({ ...c, time: c.time - lag })), lag > 0);
+  // Les barres 5 min sont publiées avec 15 à 20 min de retard : la minute prend le relais dès qu'elle existe
+  const from = one[0]?.time ?? Infinity;
+  const old = five.filter((c) => c.time + 300 <= from);
+  return { one, all: [...(lag ? chain(old, 900) : old), ...one] };
 }
 
 async function fromCnbc(symbol: string, iv: Interval): Promise<Series> {
   const s = MAP[symbol]?.cnbc;
   if (!s) throw new Error("CNBC : symbole non couvert");
-  const ttl = ttlFor(iv);
+  const ttl = ttlFor(iv), ses = sessionOf(symbol);
   let cs: Candle[];
-  if (iv === "1m") cs = fillFlat(await cnbcBars(s, "1D", ttl));
-  else if (iv === "3m") cs = aggregate(fillFlat(await cnbcBars(s, "1D", ttl)), 3);
-  else if (MIN[iv] < 1440) {
-    // Les barres 5 min (plage 5D) sont publiées avec 15 à 20 min de retard : on complète la fin
-    // avec les barres 1 min (plage 1D), à jour à la minute près
-    const [five, one] = await Promise.all([cnbcBars(s, "5D", ttl), cnbcBars(s, "1D", ttl).then(fillFlat).catch(() => [] as Candle[])]);
-    const lastT = five.at(-1)?.time ?? 0;
-    cs = aggregate([...five, ...one.filter((c) => c.time >= lastT + 300)], MIN[iv]);
+  if (iv === "1m") cs = (await cnbcIntraday(s, ttl)).one;
+  else if (iv === "3m") cs = aggregate((await cnbcIntraday(s, ttl)).one, 3, ses);
+  else if (MIN[iv] < 1440) cs = aggregate((await cnbcIntraday(s, ttl)).all, MIN[iv], ses);
+  else {
+    // Journalier CNBC (souvent en retard d'un à deux jours) complété par les séances reconstruites
+    // depuis l'intraday ; samedis et dimanches retirés
+    const [daily, intra] = await Promise.all([cnbcBars(s, "1Y", ttl), cnbcIntraday(s, 60).catch(() => null)]);
+    let d = weekdays(daily);
+    if (intra?.all.length) {
+      const recent = weekdays(dailyFrom(intra.all.slice(1), ses));
+      const lastT = d.at(-1)?.time ?? 0;
+      // La dernière séance CNBC peut être incomplète : on la remplace par la version intraday
+      d = [...d.filter((c) => c.time < lastT || !recent.some((r) => r.time === c.time)), ...recent.filter((c) => c.time >= lastT)];
+    }
+    if (iv === "1d") cs = d;
+    else {
+      // Hebdo / mensuel : historique CNBC long, puis semaines recalculées depuis le journalier à jour
+      const long = (await cnbcBars(s, "5Y", ttl)).map((c) => ({ ...c, time: c.time + (new Date(c.time * 1000).getUTCDay() === 0 ? 86400 : 0) }));
+      const wk = weekly(d), first = wk[0]?.time ?? Infinity;
+      const all = [...long.filter((c) => c.time < first), ...wk];
+      cs = iv === "1wk" ? all : monthly([...long.filter((c) => c.time < (d[0]?.time ?? Infinity)), ...d]);
+    }
   }
-  else if (iv === "1d") cs = await cnbcBars(s, "1Y", ttl); // ~2 ans de journalier, à jour
-  else if (iv === "1wk") cs = await cnbcBars(s, "5Y", ttl); // ~10 ans d'hebdo
-  else cs = monthly(await cnbcBars(s, "5Y", ttl));
   return finish(symbol, cs, "CNBC");
 }
 
