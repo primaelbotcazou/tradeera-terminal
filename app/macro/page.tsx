@@ -76,6 +76,31 @@ function MacroUS() {
     return { day, week };
   };
 
+  // Statistiques de réaction par indicateur sur l'historique affiché (2 ans de bougies journalières)
+  const stats = useMemo(() => {
+    if (!candles.length) return [];
+    const first = candles[0].time;
+    return KINDS.filter((k) => active.has(k.kind)).map((k) => {
+      const rs = releases.filter((r) => r.kind === k.kind && new Date(r.date).getTime() / 1000 > first + 86400)
+        .map((r) => ({ r, re: reaction(r) })).filter((x) => x.re) as { r: Release; re: { day: number; week: number | null } }[];
+      const side = (t: Release["tone"]) => {
+        const x = rs.filter((y) => y.r.tone === t);
+        return { n: x.length, avg: x.length ? x.reduce((a, y) => a + y.re.day, 0) / x.length : null, up: x.length ? (x.filter((y) => y.re.day > 0).length / x.length) * 100 : null };
+      };
+      return {
+        kind: k.kind, color: k.color, label: macro?.releases.find((r) => r.kind === k.kind)?.label || k.short, n: rs.length,
+        absMove: rs.length ? rs.reduce((a, y) => a + Math.abs(y.re.day), 0) / rs.length : null,
+        hawk: side("hawkish"), dove: side("dovish"),
+      };
+    }).filter((x) => x.n > 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candles, releases, active, macro]);
+  const avgDay = useMemo(() => {
+    if (candles.length < 30) return null;
+    const ch = candles.slice(1).map((c, i) => Math.abs((c.close - candles[i].close) / candles[i].close) * 100);
+    return ch.reduce((a, b) => a + b, 0) / ch.length;
+  }, [candles]);
+
   const upcoming = useMemo(() => (cal || []).filter((e) => e.currency === "USD" && (e.impact === "High" || e.impact === "Medium") && new Date(e.date).getTime() > Date.now() - 3600e3).slice(0, 10), [cal]);
   const table = useMemo(() => [...releases].reverse().slice(0, 30), [releases]);
 
@@ -138,6 +163,46 @@ function MacroUS() {
           </Panel>
         </div>
       </div>
+
+      <Panel
+        title={`Comment ${ins.name} réagit aux publications US`}
+        subtitle={`Variation le jour de la publication sur 2 ans, selon la lecture du chiffre${avgDay ? ` · journée ordinaire : ${fmtNum(avgDay, 2)} % en moyenne` : ""}`}
+        bodyClass="p-0"
+      >
+        {!stats.length ? <Skeleton className="m-4 h-32" /> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12px]">
+              <thead className="text-[10.5px] uppercase tracking-wider text-mute">
+                <tr className="border-b border-line">
+                  <th className="px-4 py-2 text-left">Indicateur</th>
+                  <th className="px-2 text-right">Publications</th>
+                  <th className="px-2 text-right" title="Variation absolue moyenne le jour J">Amplitude moy.</th>
+                  <th className="px-2 text-right" title="Comparée à une journée ordinaire">vs journée ordinaire</th>
+                  <th className="px-2 text-right text-up">Soutien USD : var. moy.</th>
+                  <th className="px-2 text-right text-up">% hausse</th>
+                  <th className="px-2 text-right text-down">Pression USD : var. moy.</th>
+                  <th className="px-4 text-right text-down">% hausse</th>
+                </tr>
+              </thead>
+              <tbody className="num">
+                {stats.map((x) => (
+                  <tr key={x.kind} className="border-b border-line/60">
+                    <td className="px-4 py-2 font-sans"><span className="mr-2 inline-block h-2 w-2 rounded-full" style={{ background: x.color }} />{x.label}</td>
+                    <td className="px-2 text-right text-dim">{x.n}</td>
+                    <td className="px-2 text-right font-semibold">{x.absMove == null ? "—" : `${fmtNum(x.absMove, 2)} %`}</td>
+                    <td className={clsx("px-2 text-right", avgDay && x.absMove && x.absMove > avgDay * 1.2 ? "text-gold" : "text-dim")}>{avgDay && x.absMove ? `×${fmtNum(x.absMove / avgDay, 1)}` : "—"}</td>
+                    <td className={clsx("px-2 text-right", tone(x.hawk.avg))}>{x.hawk.n ? fmtPct(x.hawk.avg) : "—"} <span className="text-[10px] text-mute">({x.hawk.n})</span></td>
+                    <td className="px-2 text-right text-dim">{x.hawk.up == null ? "—" : `${Math.round(x.hawk.up)} %`}</td>
+                    <td className={clsx("px-2 text-right", tone(x.dove.avg))}>{x.dove.n ? fmtPct(x.dove.avg) : "—"} <span className="text-[10px] text-mute">({x.dove.n})</span></td>
+                    <td className="px-4 text-right text-dim">{x.dove.up == null ? "—" : `${Math.round(x.dove.up)} %`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="px-4 py-2 text-[10.5px] text-mute">Lecture : « Soutien USD » = chiffre plus fort que le précédent pour l&apos;inflation, l&apos;emploi et la croissance (ou chômage en baisse, hausse de taux). « % hausse » = part des publications où {ins.name} a fini la journée en hausse. Statistique indicative, sans valeur de prévision garantie.</p>
+          </div>
+        )}
+      </Panel>
 
       <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
         <Panel title="Historique des publications et réaction du marché" subtitle={`Variation de ${ins.name} le jour de la publication et sur 5 séances`} bodyClass="p-0">
