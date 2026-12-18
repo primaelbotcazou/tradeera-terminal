@@ -2,7 +2,31 @@ import { cached, fetchJson } from "../http";
 
 // Rapport COT "Legacy – Futures Only" publié par la CFTC chaque vendredi 15h30 (heure de New York),
 // positions arrêtées au mardi. API Socrata publique, sans clé.
-const ENDPOINT = "https://publicreporting.cftc.gov/resource/6dca-aqww.json";
+// En plus du Legacy, les rapports détaillés publiés le même jour :
+//  - TFF (Traders in Financial Futures) pour devises, indices, taux, crypto : gérants d'actifs, fonds à levier, banques ;
+//  - Disaggregated pour les matières premières : gestion alternative (managed money), producteurs, swap dealers.
+const BASE = "https://publicreporting.cftc.gov/resource/";
+const ENDPOINT = `${BASE}6dca-aqww.json`;
+const TFF = `${BASE}gpe5-46if.json`;
+const DIS = `${BASE}72hh-3qpy.json`;
+
+export type ReportKind = "TFF" | "DIS";
+/** Catégories du rapport détaillé, dans l'ordre de `CotPoint.cats`. La première est celle des fonds spéculatifs. */
+export const DETAIL_CATS: Record<ReportKind, { label: string; short: string; fields: [string, string] }[]> = {
+  TFF: [
+    { label: "Fonds à levier (hedge funds, CTA)", short: "Fonds à levier", fields: ["lev_money_positions_long", "lev_money_positions_short"] },
+    { label: "Gérants d'actifs (institutionnels)", short: "Gérants d'actifs", fields: ["asset_mgr_positions_long", "asset_mgr_positions_short"] },
+    { label: "Banques (dealers)", short: "Banques", fields: ["dealer_positions_long_all", "dealer_positions_short_all"] },
+    { label: "Autres déclarants", short: "Autres", fields: ["other_rept_positions_long", "other_rept_positions_short"] },
+  ],
+  DIS: [
+    { label: "Gestion alternative (managed money)", short: "Managed money", fields: ["m_money_positions_long_all", "m_money_positions_short_all"] },
+    { label: "Producteurs et utilisateurs", short: "Producteurs", fields: ["prod_merc_positions_long", "prod_merc_positions_short"] },
+    { label: "Swap dealers (banques)", short: "Swap dealers", fields: ["swap_positions_long_all", "swap__positions_short_all"] },
+    { label: "Autres déclarants", short: "Autres", fields: ["other_rept_positions_long", "other_rept_positions_short"] },
+  ],
+};
+export const reportOf = (m: CotMarket): ReportKind => (["Métaux", "Énergie", "Agricoles"].includes(m.group) ? "DIS" : "TFF");
 
 export interface CotMarket { code: string; id: string; name: string; group: "Devises" | "Métaux" | "Énergie" | "Indices" | "Taux" | "Crypto" | "Agricoles" }
 
@@ -53,7 +77,11 @@ export interface CotPoint {
   specLong: number; specShort: number; specNet: number;
   commLong: number; commShort: number; commNet: number;
   smallLong: number; smallShort: number; smallNet: number;
+  /** Rapport détaillé (TFF ou Disaggregated) : [long, short] par catégorie, dans l'ordre de DETAIL_CATS */
+  cats?: [number, number][];
 }
+
+export interface CotDetailCat { label: string; name: string; long: number; shortPos: number; net: number; change: number; index: number }
 
 export interface CotSummary {
   market: CotMarket;
@@ -66,10 +94,17 @@ export interface CotSummary {
   signal: "Extrême long" | "Extrême short" | "Haussier" | "Baissier" | "Neutre";
   alerts: CotAlert[]; // signaux remarquables de la semaine
   weekZ: number; // variation hebdo en écarts-types (sur 3 ans)
+  report: ReportKind | null; // rapport détaillé disponible
+  detail: CotDetailCat[] | null; // dernière semaine du rapport détaillé
+  fundIndex: number | null; // COT Index 3 ans des fonds (fonds à levier ou managed money)
+  fundNet: number | null;
+  fundChange: number | null;
+  streak: number; // semaines consécutives d'achats (>0) ou de ventes (<0) des fonds (ou des spéculateurs à défaut)
+  oiChange: number; // variation hebdo de l'open interest
   history: CotPoint[]; // du plus ancien au plus récent
 }
 
-export interface CotAlert { kind: "extreme_long" | "extreme_short" | "divergence" | "flow" | "flip"; tone: "up" | "down" | "neutral"; text: string }
+export interface CotAlert { kind: "extreme_long" | "extreme_short" | "divergence" | "flow" | "flip" | "funds" | "streak"; tone: "up" | "down" | "neutral"; text: string }
 
 const n = (s: string) => Number(s) || 0;
 const WEEKS_3Y = 156;
@@ -89,7 +124,12 @@ async function fetchAll(): Promise<Map<string, CotPoint[]>> {
     $order: "report_date_as_yyyy_mm_dd ASC",
     $limit: "20000",
   });
-  const rows = await fetchJson<Row[]>(`${ENDPOINT}?${params}`, 3600, 25000);
+  const [rows, ...detailed] = await Promise.all([
+    fetchJson<Row[]>(`${ENDPOINT}?${params}`, 3600, 25000),
+    // Les rapports détaillés sont un plus : s'ils échouent, le Legacy reste servi
+    fetchDetailed("TFF", since).catch(() => null),
+    fetchDetailed("DIS", since).catch(() => null),
+  ]);
   const map = new Map<string, CotPoint[]>();
   for (const r of rows) {
     const p: CotPoint = {
@@ -102,6 +142,10 @@ async function fetchAll(): Promise<Map<string, CotPoint[]>> {
     p.specNet = p.specLong - p.specShort;
     p.commNet = p.commLong - p.commShort;
     p.smallNet = p.smallLong - p.smallShort;
+    for (const d of detailed) {
+      const c = d?.get(r.cftc_contract_market_code)?.get(p.date);
+      if (c) p.cats = c;
+    }
     const arr = map.get(r.cftc_contract_market_code) || [];
     // Certains contrats ont plusieurs lignes par date (rare) : on garde la dernière
     if (arr.at(-1)?.date === p.date) arr[arr.length - 1] = p;
@@ -109,6 +153,25 @@ async function fetchAll(): Promise<Map<string, CotPoint[]>> {
     map.set(r.cftc_contract_market_code, arr);
   }
   return map;
+}
+
+async function fetchDetailed(kind: ReportKind, since: string): Promise<Map<string, Map<string, [number, number][]>>> {
+  const cats = DETAIL_CATS[kind];
+  const codes = COT_MARKETS.filter((m) => reportOf(m) === kind).map((m) => `'${m.code}'`).join(",");
+  const params = new URLSearchParams({
+    $select: ["report_date_as_yyyy_mm_dd", "cftc_contract_market_code", ...cats.flatMap((c) => c.fields)].join(","),
+    $where: `cftc_contract_market_code in(${codes}) AND report_date_as_yyyy_mm_dd >= '${since}'`,
+    $order: "report_date_as_yyyy_mm_dd ASC",
+    $limit: "20000",
+  });
+  const rows = await fetchJson<Record<string, string>[]>(`${kind === "TFF" ? TFF : DIS}?${params}`, 3600, 25000);
+  const out = new Map<string, Map<string, [number, number][]>>();
+  for (const r of rows) {
+    const byDate = out.get(r.cftc_contract_market_code) || new Map();
+    byDate.set(r.report_date_as_yyyy_mm_dd.slice(0, 10), cats.map((c) => [n(r[c.fields[0]]), n(r[c.fields[1]])] as [number, number]));
+    out.set(r.cftc_contract_market_code, byDate);
+  }
+  return out;
 }
 
 function rangeIndex(values: number[], v: number) {
@@ -145,7 +208,45 @@ export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | 
   if (prev && Math.sign(prev.specNet) !== Math.sign(latest.specNet) && latest.specNet !== 0)
     alerts.push({ kind: "flip", tone: latest.specNet > 0 ? "up" : "down", text: `Bascule : les spéculateurs passent net ${latest.specNet > 0 ? "acheteurs" : "vendeurs"}` });
 
-  return { market, latest, weekChange, cotIndex, cotIndex26, commIndex, longPct, signal, alerts, weekZ, history };
+  // Rapport détaillé : index 3 ans par catégorie, la première étant celle des fonds spéculatifs
+  const report = reportOf(market);
+  const withCats = h3.filter((h) => h.cats);
+  let detail: CotDetailCat[] | null = null;
+  if (latest.cats && withCats.length >= 26) {
+    const prevCats = withCats.at(-2)?.cats;
+    detail = DETAIL_CATS[report].map((c, i) => {
+      const [l, s] = latest.cats![i];
+      const nets = withCats.map((h) => h.cats![i][0] - h.cats![i][1]);
+      return {
+        label: c.label, name: c.short, long: l, shortPos: s, net: l - s,
+        change: prevCats ? l - s - (prevCats[i][0] - prevCats[i][1]) : 0,
+        index: rangeIndex(nets, l - s),
+      };
+    });
+    const f = detail[0];
+    if (f.index >= 95 || f.index <= 5)
+      alerts.push({ kind: "funds", tone: f.index >= 95 ? "up" : "down", text: `${f.name} au ${f.index >= 95 ? "plus long" : "plus court"} de leurs 3 ans (index ${Math.round(f.index)}, net ${f.net > 0 ? "+" : ""}${f.net.toLocaleString("fr-FR")} contrats)` });
+  }
+
+  // Série de semaines dans le même sens : fonds du rapport détaillé si disponible, sinon spéculateurs Legacy
+  const main = history.map((h) => (detail && h.cats ? h.cats[0][0] - h.cats[0][1] : h.specNet));
+  let streak = 0;
+  for (let i = main.length - 1; i > 0; i--) {
+    const d = Math.sign(main[i] - main[i - 1]);
+    if (!d || (streak && Math.sign(streak) !== d)) break;
+    streak += d;
+  }
+  if (Math.abs(streak) >= 4)
+    alerts.push({ kind: "streak", tone: streak > 0 ? "up" : "down", text: `${Math.abs(streak)}e semaine consécutive ${streak > 0 ? "d'achats" : "de ventes"} des ${detail ? detail[0].name.toLowerCase() : "spéculateurs"}` });
+  const oiChange = prev ? latest.oi - prev.oi : 0;
+
+  return {
+    streak, oiChange,
+    market, latest, weekChange, cotIndex, cotIndex26, commIndex, longPct, signal, alerts, weekZ,
+    report: detail ? report : null, detail,
+    fundIndex: detail?.[0].index ?? null, fundNet: detail?.[0].net ?? null, fundChange: detail?.[0].change ?? null,
+    history,
+  };
 }
 
 export async function getCot(): Promise<CotSummary[]> {

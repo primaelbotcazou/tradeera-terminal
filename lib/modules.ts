@@ -7,7 +7,7 @@
 export const ACCESS_COOKIE = "olin_access";
 
 /** Modules visibles dans la version présentation (ex. ["/trump"] après le point du 12 déc.). */
-export const PRESENTATION_MODULES: string[] = ["/trump"];
+export const PRESENTATION_MODULES: string[] = ["/chart", "/cot", "/trump"];
 
 /** Calendrier affiché aux visiteurs de la version présentation. */
 export const ROADMAP: { date: string; title: string; modules: string[] }[] = [
@@ -18,11 +18,11 @@ export const ROADMAP: { date: string; title: string; modules: string[] }[] = [
   { date: "15 janv.", title: "Livraison", modules: ["Recette complète et mise en production"] },
 ];
 
-// Trois éditions sur le même code :
+// Deux éditions sur le même code :
 //  - "full"   : version complète (lien d'accès perso) ;
-//  - "client" : version présentation, modules ouverts au fil des points (PRESENTATION_MODULES) ;
-//  - "proto"  : prototype sous un autre nom, volontairement réduit (PROTO_MODULES).
-//    Ouvert avec /?acces=<clé prototype>, ou par défaut sur un projet Vercel séparé avec NEXT_PUBLIC_EDITION=prototype.
+//  - "client" : version présentation, modules ouverts au fil des points (PRESENTATION_MODULES).
+// L'ancien prototype « Atlas Markets » (« proto ») est retiré le 18/12 : plus aucun lien ne l'ouvre,
+// un ancien cookie « proto » retombe sur la version client. Le type reste pour le code du graphique simple.
 export type Edition = "full" | "client" | "proto";
 
 /** Modules du prototype : graphique de base et Trump Monitor. */
@@ -34,11 +34,8 @@ export const BRANDS: Record<Edition, { name: string; sub: string; title: string;
   proto: { name: "Atlas", sub: "Markets", title: "Atlas Markets", letter: "A" },
 };
 
-const ENV_EDITION: Edition | null = process.env.NEXT_PUBLIC_EDITION === "prototype" ? "proto" : null;
-
-/** Édition à partir de la valeur du cookie d'accès (le projet Vercel du prototype force "proto"). */
-export const editionOf = (cookie: string | undefined): Edition =>
-  ENV_EDITION ?? (cookie === "full" ? "full" : cookie === "proto" ? "proto" : "client");
+/** Édition à partir de la valeur du cookie d'accès. */
+export const editionOf = (cookie: string | undefined): Edition => (cookie === "full" ? "full" : "client");
 
 const matches = (list: string[], href: string) => list.some((m) => (m === "/" ? href === "/" : href === m || href.startsWith(m + "/")));
 

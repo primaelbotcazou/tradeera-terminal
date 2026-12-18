@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { ACCESS_COOKIE, editionOf, type Edition } from "./modules";
 
-/** Édition affichée (complète, client ou prototype), lue dans le cookie d'accès côté navigateur. */
+/** Édition affichée (complète ou client), lue dans le cookie d'accès côté navigateur. */
 export function useEdition(): Edition | null {
   const [ed, setEd] = useState<Edition | null>(null);
   useEffect(() => {
