@@ -36,11 +36,11 @@ export default function ChartPage() {
   const [scripts, setScripts] = useState<PineScript[] | null>(null);
   const [symbol, setSymbol] = useState("XAUUSD");
   const [open, setOpen] = useState(false);
-  // Prototype : graphique de base, sans le panneau d'indicateurs Pine
+  // Version client : graphique de base (bougies + SMA), sans l'espace de travail Vela ni le panneau Pine
   const [proto, setProto] = useState(false);
   useEffect(() => {
     const v = document.cookie.split("; ").find((c) => c.startsWith(`${ACCESS_COOKIE}=`))?.split("=")[1];
-    setProto(editionOf(v) === "proto");
+    setProto(editionOf(v) !== "full");
   }, []);
   const [sel, setSel] = useState<number | null>(null);
   const [name, setName] = useState("Mon indicateur");
