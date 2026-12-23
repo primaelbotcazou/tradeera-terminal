@@ -11,7 +11,7 @@ export interface Level { price: number; label: string }
 const SESSIONS = [
   { name: "Tokyo", tz: "Asia/Tokyo", open: 9, close: 15, color: "#c58bd6" },
   { name: "Londres", tz: "Europe/London", open: 8, close: 16.5, color: T.accent },
-  { name: "New York", tz: "America/New_York", open: 9.5, close: 16, color: T.gold },
+  { name: "New York", tz: "America/New_York", open: 9.5, close: 16, color: T.dim },
 ].map((s) => ({ ...s, fmt: new Intl.DateTimeFormat("en-GB", { timeZone: s.tz, hour: "2-digit", minute: "2-digit", weekday: "short", hour12: false }) }));
 
 /** Séances couvertes par les bougies, en numéros de bougie. */
@@ -43,7 +43,7 @@ export class Backdrop implements ISeriesPrimitive<Time> {
   detached() { this.p = null; }
   set(d: { bands?: SessionBand[]; levels?: Level[]; name?: string; closes?: number[] }) { Object.assign(this, d); this.p?.requestUpdate(); }
   paneViews(): IPrimitivePaneView[] {
-    // Teintes et traits sous les bougies, textes au-dessus de la grille
+    // Teintes, niveaux et leurs noms sous les bougies ; noms des séances au-dessus de la grille
     return [
       { zOrder: () => "bottom", renderer: () => ({ draw: (t) => this.draw(t, false) }) },
       { zOrder: () => "normal", renderer: () => ({ draw: (t) => this.draw(t, true) }) },
@@ -77,26 +77,23 @@ export class Backdrop implements ISeriesPrimitive<Time> {
           c.fillText(b.name, x0 + 6, width < 520 ? height - 24 + row * 16 : 42 + row * 16);
         }
       }
+      if (text) return;
       let lastY = -99;
       const rows = this.levels.map((l) => ({ l, y: p.series.priceToCoordinate(l.price) as number | null })).sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
       for (const { l, y } of rows) {
         if (y == null || y < 0 || y > height) continue;
-        if (!text) {
-          c.strokeStyle = alpha(T.mute, 0.7);
-          c.lineWidth = 1;
-          c.setLineDash([2, 4]);
-          c.beginPath(); c.moveTo(0, Math.round(y) + 0.5); c.lineTo(width, Math.round(y) + 0.5); c.stroke();
-          c.setLineDash([]);
-          continue;
-        }
-        // Étiquette sur un fond, collée à l'axe ; deux niveaux proches ne s'écrivent pas l'un sur l'autre
-        const ty = Math.max(y, lastY + 17), w = c.measureText(l.label).width + 10;
+        c.strokeStyle = alpha(T.mute, 0.7);
+        c.lineWidth = 1;
+        c.setLineDash([2, 4]);
+        c.beginPath(); c.moveTo(0, Math.round(y) + 0.5); c.lineTo(width, Math.round(y) + 0.5); c.stroke();
+        c.setLineDash([]);
+        // Le nom s'écrit au-dessus du trait (dessous tout en haut du graphique) et sous les bougies : il ne cache jamais le prix.
+        // Deux niveaux proches ne s'écrivent pas l'un sur l'autre.
+        const ty = Math.max(y < 18 ? y + 14 : y - 5, lastY + 15);
         lastY = ty;
-        c.fillStyle = alpha(T.bg, 0.92);
-        c.beginPath(); c.roundRect(width - w - 3, ty - 8, w, 16, 4); c.fill();
         c.fillStyle = T.dim;
         c.textAlign = "right";
-        c.fillText(l.label, width - 8, ty + 4);
+        c.fillText(l.label, width - 8, ty);
         c.textAlign = "left";
       }
     });

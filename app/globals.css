@@ -154,7 +154,7 @@ main .desk > :nth-child(n+4) { animation-delay: .18s !important; }
 
 .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
 /* Bas d'une zone qui défile : la dernière ligne s'efface au lieu d'être tranchée */
-.fade-b { padding-bottom: 24px; mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+.fade-b { padding-bottom: 40px; mask-image: linear-gradient(#000 calc(100% - 52px), transparent calc(100% - 4px)); }
 .no-bar { scrollbar-width: none; }
 .no-bar::-webkit-scrollbar { display: none; }
 

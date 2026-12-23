@@ -2,9 +2,9 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
-import { Panel, Segmented, Check, ScrollX, Skeleton, ErrorState, Meter, Fact, CenterBar } from "@/components/ui";
+import { Panel, Segmented, Check, Skeleton, ErrorState, Meter, Fact, CenterBar } from "@/components/ui";
 import { releaseEvent, type ChartEvent } from "@/lib/chartEvents";
-import PriceChart, { type Candle } from "@/components/charts/PriceChart";
+import PriceChart, { MA_COLOR, type Candle } from "@/components/charts/PriceChart";
 import AssetPicker from "@/components/widgets/AssetPicker";
 import ReactionStrip from "@/components/widgets/ReactionStrip";
 import MacroWorld, { type WorldMacro } from "@/components/widgets/MacroWorld";
@@ -115,10 +115,11 @@ function MacroUS() {
         <section className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 pb-2 pt-3">
             <AssetPicker value={asset} onChange={setAsset} large />
-            <ScrollX><div className="flex w-max gap-4">
+            <div className="flex flex-wrap gap-x-4">
               {KINDS.map((k) => <Check key={k.kind} on={active.has(k.kind)} onClick={() => toggle(k.kind)}>{k.short}</Check>)}
-            </div></ScrollX>
-            <span className="text-[13px] text-mute sm:ml-auto">{macro && !macro.exact ? (full ? "Dates estimées, une clé FRED gratuite donne les dates exactes" : "Dates de publication estimées") : ""}</span>
+            </div>
+            <span className="flex items-center gap-2 text-[13px] text-dim sm:ml-auto"><i className="h-0.5 w-4 rounded-full" style={{ background: MA_COLOR }} />Moyenne 50 jours</span>
+            <span className="text-[13px] text-mute">{macro && !macro.exact ? (full ? "Dates estimées, une clé FRED gratuite donne les dates exactes" : "Dates de publication estimées") : ""}</span>
           </div>
           {pErr ? <div className="p-5"><ErrorState error={pErr} /></div> : !candles.length ? <Skeleton className="m-5 h-[480px]" /> : (
             <PriceChart candles={candles} events={events} selectedId={selected ? `${selected.kind}|${selected.date}` : null} assetName={ins.name} height={520} digits={Math.min(ins.digits, 4)} overlay={ma} live={live} still
@@ -173,7 +174,7 @@ function MacroUS() {
         {!stats.length ? <Skeleton className="m-5 h-32" /> : (
           <ReactionStrip rows={stats.map((x) => ({
             kind: x.kind, label: x.label, amplitude: x.absMove, hawk: x.hawk.avg, dove: x.dove.avg, hawkN: x.hawk.n, doveN: x.dove.n, points: x.points,
-            next: x.next ? `le ${new Date(x.next.date).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).replace(/ /g, "\u00a0")}` : undefined,
+            next: x.next ? `prochaine le ${new Date(x.next.date).toLocaleString("fr-FR", { day: "numeric", month: "short" }).replace(/ /g, "\u00a0")}` : undefined,
           }))} ordinary={avgDay} selected={selected ? `${selected.kind}|${selected.date}` : null}
             onSelect={(id) => setSelected(macro?.releases.find((r) => `${r.kind}|${r.date}` === id) || null)} />
         )}

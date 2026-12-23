@@ -74,7 +74,7 @@ function Ranking({ countries, sel, onSelect }: { countries: Country[]; sel: stri
   // Deux devises proches ne se recouvrent pas : la seconde monte d'un étage
   const ends: number[] = [];
   const pills = [...countries].sort((a, b) => a.scores.total - b.scores.total).map((c) => {
-    const x = Math.max(PILL / 2, Math.min(width - PILL / 2, (0.5 + c.scores.total / max / 2) * width));
+    const x = PILL / 2 + (width - PILL) * (0.5 + c.scores.total / max / 2);
     let lane = ends.findIndex((e) => x - PILL / 2 > e + 4);
     if (lane < 0) lane = ends.length;
     ends[lane] = x + PILL / 2;
@@ -83,19 +83,23 @@ function Ranking({ countries, sel, onSelect }: { countries: Country[]; sel: stri
   const height = Math.max(1, ends.length) * LANE + 22;
   return (
     <div ref={box} className="num relative" style={{ height: height + 34 }}>
+      {/* Tous les fils d'abord : aucun ne passe devant une pastille */}
+      {width > 0 && pills.map(({ c, x, lane }) => {
+        const s = side(c.scores.total, 12);
+        return <span key={c.id} className={clsx("absolute w-px -translate-x-1/2", s > 0 ? "bg-up/50" : s < 0 ? "bg-down/50" : "bg-line-2")} style={{ left: x, top: height + 10 - (lane + 1) * LANE, height: (lane + 1) * LANE - 10 }} />;
+      })}
       {width > 0 && pills.map(({ c, x, lane }, i) => {
         const s = side(c.scores.total, 12), top = height - 22 - (lane + 1) * LANE;
         return (
-          <button key={c.id} onClick={() => onSelect(c.id)} aria-pressed={sel === c.id} title={c.name} className="group absolute top-0 -translate-x-1/2" style={{ left: x, height, width: PILL, zIndex: ends.length - lane + (sel === c.id ? 10 : 0) }}>
-            <span className={clsx("absolute left-1/2 w-px -translate-x-1/2", s > 0 ? "bg-up/50" : s < 0 ? "bg-down/50" : "bg-line-2")} style={{ top: top + 32, bottom: 0 }} />
+          <button key={c.id} onClick={() => onSelect(c.id)} aria-pressed={sel === c.id} title={c.name} className="group absolute -translate-x-1/2" style={{ left: x, top, height: 32, width: PILL, zIndex: ends.length - lane + (sel === c.id ? 10 : 0) }}>
             <span className={clsx("pop absolute inset-x-0 flex h-8 items-center justify-center gap-1.5 rounded-full text-[12.5px] font-semibold transition-transform group-hover:scale-108",
-              sel === c.id ? "pill-on" : s > 0 ? "pill-up" : s < 0 ? "pill-down" : "pill-flat")} style={{ top, animationDelay: `${i * 60}ms` }}>
+              sel === c.id ? "pill-on" : s > 0 ? "pill-up" : s < 0 ? "pill-down" : "pill-flat")} style={{ top: 0, animationDelay: `${i * 60}ms` }}>
               {c.ccy}<span className="opacity-80">{signed(c.scores.total)}</span>
             </span>
           </button>
         );
       })}
-      <span className="absolute inset-x-0 h-2 rounded-full bg-linear-to-r from-down via-[#1d2247] to-up opacity-80" style={{ top: height }} />
+      <span className="absolute inset-x-8 h-2 rounded-full bg-linear-to-r from-down via-[#1d2247] to-up opacity-80" style={{ top: height }} />
       <span className="absolute left-1/2 h-4 w-0.5 -translate-x-1/2 rounded-full bg-fg" style={{ top: height - 4 }} />
       <p className="absolute inset-x-0 flex justify-between text-[12px] text-mute" style={{ top: height + 14 }}><span>−{max}, devise fragilisée</span><span className="max-sm:hidden">0</span><span>devise soutenue, +{max}</span></p>
     </div>

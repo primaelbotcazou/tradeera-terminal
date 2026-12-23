@@ -33,7 +33,8 @@ export function Reaction({ m }: { m: Measure }) {
 const DIR = (d: number) => (d > 0 ? { t: "monte", c: "text-up" } : { t: "baisse", c: "text-down" });
 
 export function TrumpCard({ it, active, onClick, compact, repeats, withRead, measure, className }: {
-  it: TrumpItem; className?: string; active?: boolean; onClick?: () => void; compact?: boolean;
+  it: TrumpItem; className?: string; active?: boolean; onClick?: () => void; /** Bloc étroit : nombre de lignes gardées pour le titre */
+  compact?: 2 | 3;
   /** Autres médias qui rapportent la même information */
   repeats?: TrumpItem[];
   /** Effet typique sur l'or, le Nasdaq et l'EUR/USD */
@@ -48,7 +49,7 @@ export function TrumpCard({ it, active, onClick, compact, repeats, withRead, mea
       {/* Sous 25, le titre ne concerne pas les marchés : un simple chiffre */}
       {it.score >= 25 ? <Ring value={it.score} /> : <span className="num w-[42px] shrink-0 pt-0.5 text-center text-[14px] text-mute" title="Impact estimé sur 100">{it.score}</span>}
       <div className="min-w-0 flex-1">
-        <p className={clsx("leading-snug", it.kind === "post" && it.score >= 25 ? "text-[15px] font-semibold text-fg" : it.score >= 25 ? "text-[14px] text-fg" : "text-[14px] text-dim", (compact || (it.score < 25 && !active)) && "line-clamp-2")}>
+        <p className={clsx("leading-snug", it.kind === "post" && it.score >= 25 ? "text-[15px] font-semibold text-fg" : it.score >= 25 ? "text-[14px] text-fg" : "text-[14px] text-dim", compact === 3 ? "line-clamp-3" : (compact || (it.score < 25 && !active)) && "line-clamp-2")}>
           {it.title}
         </p>
         <p className="mt-0.5 text-[13px] text-mute" title={repeats?.map((r) => `${r.source} : ${r.title}`).join("\n")}>

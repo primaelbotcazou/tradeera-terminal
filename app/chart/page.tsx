@@ -14,8 +14,8 @@ const VelaTerminal = dynamic(() => import("@/components/charts/VelaTerminal").th
 
 const QUICK = [
   { s: "XAUUSD", l: "Or" }, { s: "EURUSD", l: "EUR/USD" }, { s: "GBPUSD", l: "GBP/USD" }, { s: "USDJPY", l: "USD/JPY" },
-  { s: "SPX", l: "S&P 500" }, { s: "NDX", l: "Nasdaq 100" }, { s: "DAX", l: "DAX" }, { s: "DXY", l: "Dollar Index" },
-  { s: "WTI", l: "Pétrole WTI" }, { s: "BTCUSDT", l: "Bitcoin" }, { s: "ETHUSDT", l: "Ether" },
+  { s: "SPX", l: "S&P 500" }, { s: "NDX", l: "Nasdaq 100" }, { s: "DAX", l: "DAX 40" }, { s: "DXY", l: "Dollar Index" },
+  { s: "WTI", l: "Pétrole WTI" }, { s: "BTCUSDT", l: "Bitcoin" }, { s: "ETHUSDT", l: "Ethereum" },
 ];
 const NATIVES = [
   { type: "olin.cot-index", label: "COT Index (CFTC)" },
@@ -117,7 +117,7 @@ function EventChart({ full }: { full: boolean }) {
 
   const n = full && wide ? split : "1";
   const rows = n === "4" ? 2 : 1;
-  const mainH = wide ? Math.max(rows === 2 ? 200 : 420, Math.floor((room - 12 * (rows - 1)) / rows) - bar - 2) : Math.max(360, window.innerHeight * 0.58);
+  const mainH = wide ? Math.max(rows === 2 ? 200 : 420, Math.floor((room - 12 * (rows - 1)) / rows) - bar - 2) : Math.max(320, room - bar - 84); // au téléphone, l'axe des heures reste au-dessus de la barre du bas
   const cellBar = 50;
   const cellH = Math.max(200, Math.floor((room - 12 * (rows - 1)) / rows) - cellBar - 2);
   const railAsset = active === 0 ? asset : side[active - 1].asset;

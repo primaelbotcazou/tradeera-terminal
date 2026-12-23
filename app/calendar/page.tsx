@@ -61,13 +61,16 @@ export default function CalendarPage() {
           <div className="sm:ml-auto"><Segmented value={impact} onChange={setImpact} size="xs" options={[{ value: "all", label: "Tout" }, { value: "medium", label: "Moyen et fort" }, { value: "high", label: "Fort" }]} /></div>
         </div>
         {error ? <div className="p-5"><ErrorState error={error} /></div> : isLoading && !data ? <div className="space-y-2 p-5">{Array.from({ length: 12 }).map((_, i) => <Skeleton key={i} className="h-9" />)}</div> : (
-          <div className="overflow-x-auto">
+          <div className="max-xl:overflow-x-auto">
             <table className="data">
+              <thead className="top-[57px] z-[2] bg-panel xl:sticky"><tr>
+                <th className="text-left">Heure</th><th /><th /><th className="text-left">Annonce</th>
+                {results && <th className="hidden text-right sm:table-cell">Publié</th>}<th className="text-right">Prévu</th><th className="text-right">Précédent</th><th className="hidden sm:table-cell" />
+              </tr></thead>
               {days.map(([day, evs], di) => (
                 <tbody key={day}>
                   <tr className="border-b border-line-2">
-                    <th colSpan={4} className={clsx("!text-[16px] !font-semibold !text-fg text-left first-letter:uppercase", di && "!pt-7")}>{day}</th>
-                    {results && <th className="hidden text-right align-bottom sm:table-cell">Publié</th>}<th className="text-right align-bottom">Prévu</th><th className="text-right align-bottom">Précédent</th><th className="hidden sm:table-cell" />
+                    <th colSpan={results ? 8 : 7} className={clsx("!text-[16px] !font-semibold !text-fg text-left first-letter:uppercase", di && "!pt-4")}>{day}</th>
                   </tr>
                   {evs.map((e, k) => {
                     const past = new Date(e.date).getTime() < Date.now();

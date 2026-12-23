@@ -318,6 +318,7 @@ export default function TradingChart({
               )}
               {price != null && day && <DayRange price={price} day={day} digits={digits} roomy={!tools} />}
               <span className="sm:ml-auto"><StreamInfo rt={rt} history={data?.source} fr={fr} /></span>
+              <span className="ml-auto text-[13px] sm:hidden">{display}</span>
               {tools}
             </div>
 
@@ -335,7 +336,7 @@ export default function TradingChart({
               </div>
               <div className="flex flex-wrap items-center gap-x-4 sm:ml-auto">
                 {!ownEvents && LAYERS.map((l) => <Toggle key={l.id} bubble={l.id} on={layers[l.id]} onClick={() => toggleLayer(l.id)}>{l.label}</Toggle>)}
-                {display}
+                <span className="max-sm:hidden">{display}</span>
               </div>
             </div>
           </>

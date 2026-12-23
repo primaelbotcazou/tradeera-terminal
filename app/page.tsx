@@ -84,7 +84,7 @@ function Brief({ cal, trump, cot, asset }: { cal?: CalEvent[]; trump?: TrumpItem
   const cell = "flex min-w-0 flex-col justify-center rounded-xl px-5 py-1 transition-colors hover:bg-white/4";
   const label = "truncate text-[13px] text-mute", big = "mt-0.5 truncate text-[17px] font-semibold leading-snug";
   return (
-    <section className="grid h-full md:grid-cols-3">
+    <section className="grid h-full grid-cols-[minmax(0,1fr)] md:grid-cols-[repeat(3,minmax(0,1fr))]">
       <Link href="/calendar" className={cell}>
         <p className={label}>Prochaine publication à fort impact</p>
         {found ? <>
@@ -166,7 +166,7 @@ export default function Home() {
               {cal ? events.length ? events.map((e, k) => (
                 <li key={e.id} className="flex gap-3 border-t border-line py-2 first:border-0">
                   <Ccy code={e.currency} />
-                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{e.title}</p><p className="num text-[13px] text-mute">{new Date(e.date).toLocaleString("fr-FR", { ...(Date.parse(e.date) - Date.now() < 6 * 864e5 ? { weekday: "short" } : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" })}{e.forecast && `, prévu ${e.forecast}`}</p></div>
+                  <div className="min-w-0 flex-1"><p className="font-medium leading-snug max-sm:line-clamp-2 sm:truncate">{e.title}</p><p className="num text-[13px] text-mute">{new Date(e.date).toLocaleString("fr-FR", { ...(Date.parse(e.date) - Date.now() < 6 * 864e5 ? { weekday: "short" } : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" })}{e.forecast && `, prévu ${e.forecast}`}</p></div>
                   {e.date !== events[k - 1]?.date && <span className="num whitespace-nowrap text-[13px] text-gold">{countdown(e.date)}</span>}
                 </li>
               )) : <li className="text-dim">Rien de majeur d&apos;annoncé.</li> : <li><Skeleton className="h-40" /></li>}
@@ -189,7 +189,7 @@ export default function Home() {
       case "trump":
         return (
           <Panel className="h-full" title="Trump, les titres marquants" right={<>{more("/trump", "Ouvrir")}{close}</>} bodyClass="fade-b overflow-y-auto">
-            {trump ? topTrump.map(({ main, repeats }) => <TrumpCard key={main.id} it={main} repeats={repeats} compact />) : <div className="p-5"><Skeleton className="h-60" /></div>}
+            {trump ? topTrump.map(({ main, repeats }, k) => <TrumpCard key={main.id} it={main} repeats={repeats} compact={k ? 2 : 3} />) : <div className="p-5"><Skeleton className="h-60" /></div>}
             {trump && !topTrump.length && <p className="px-5 text-dim">Rien de notable depuis 48 h.</p>}
           </Panel>
         );
@@ -201,7 +201,7 @@ export default function Home() {
                 <span className="w-36 shrink-0 truncate">{c.market.name}</span><RangeMark value={c.cotIndex} /><span className={clsx("w-8 shrink-0 text-right font-semibold", c.cotIndex >= 90 || c.cotIndex <= 10 ? "text-fg" : "text-dim")}>{Math.round(c.cotIndex)}</span>
               </Link>
             ))}
-            {cot && <p className="mt-2 text-[13px] text-mute">COT Index sur 3 ans, de 0 (vendeur) à 100 (acheteur).</p>}
+            {cot && <p className="mt-2 text-[13px] text-mute">COT Index sur 3 ans, de 0, le plus bas, à 100, le plus haut.</p>}
             {!cot && <Skeleton className="h-48" />}
           </Panel>
         );

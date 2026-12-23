@@ -19,7 +19,7 @@ function Row({ q, live, on, onClick }: { q: QuoteDTO; live?: number; on: boolean
     <button onClick={onClick} aria-pressed={on}
       className={clsx("num relative grid w-full grid-cols-[1fr_auto_3.7rem] items-baseline gap-2 rounded-md py-[5px] [.tight_&]:py-[3px] max-lg:min-h-10 max-lg:items-center pl-3 pr-1.5 text-left text-[13px] transition-colors", on ? "bg-white/9 text-fg" : "text-dim hover:bg-white/5 hover:text-fg")}>
       {on && <span className="lit absolute inset-y-1.5 -left-1 w-[3px] rounded-full" />}
-      <span className="truncate">{q.id === "US10Y" ? "US 10 ans" : q.name}</span>
+      <span className="truncate">{q.name}</span>
       <span className={clsx("text-fg", useFlash(price))}>{fmtPrice(q.id, price, q.digits > 3 ? 4 : q.digits)}</span>
       <span className={clsx("text-right", tone(pct))}>{fmtMove(q.id, pct, price)}</span>
     </button>

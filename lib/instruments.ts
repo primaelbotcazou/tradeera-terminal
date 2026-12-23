@@ -30,7 +30,7 @@ export const INSTRUMENTS: Instrument[] = [
   { id: "NZDUSD", name: "NZD/USD", yahoo: "NZDUSD=X", cls: "fx", digits: 5 },
   { id: "USDCAD", name: "USD/CAD", yahoo: "CAD=X", cls: "fx", digits: 5 },
   { id: "DXY", name: "Dollar Index", yahoo: "DX-Y.NYB", cls: "fx", digits: 3 },
-  { id: "US10Y", name: "Taux US 10 ans", yahoo: "^TNX", cls: "rates", digits: 3 },
+  { id: "US10Y", name: "US 10 ans", yahoo: "^TNX", cls: "rates", digits: 3 },
   { id: "VIX", name: "VIX", yahoo: "^VIX", cls: "index", digits: 2 },
   { id: "BTCUSD", name: "Bitcoin", yahoo: "BTC-USD", cls: "crypto", digits: 0, binance: "btcusdt" },
   { id: "ETHUSD", name: "Ethereum", yahoo: "ETH-USD", cls: "crypto", digits: 1, binance: "ethusdt" },

@@ -161,7 +161,7 @@ export default function TrumpPage() {
     <div className="desk">
       {/* Ce qu'il faut savoir en arrivant */}
       <div>
-        <div className="grid lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
           <div className="px-5 py-5">
             {!data ? <Skeleton className="h-24" /> : headline ? (
               <button onClick={() => pick(headline)} className="flex w-full items-center gap-4 text-left sm:gap-5">

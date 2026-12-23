@@ -35,9 +35,9 @@ const PRICE_MAP: Record<string, { id: string; inverse?: boolean }> = {
 const COT_OF: Record<string, string> = Object.fromEntries(Object.entries(PRICE_MAP).reverse().map(([m, p]) => [p.id, m]));
 
 /** Courbe de prix : la même couleur dans la légende et sur le graphique */
-const PRICE_LINE = "#aab3d0";
-/** Graduation d'un axe de temps : « janv. 26 » */
-const monthTick = (t: number) => { const d = new Date(t); return `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`; };
+const PRICE_LINE = "#7d85a8";
+/** Graduation d'un axe de temps : « janv. 26 », un mois sur `every` pour des écarts réguliers */
+const monthTick = (every: number) => (t: number) => { const d = new Date(t); return d.getMonth() % every ? "" : `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`; };
 /** « 23 déc. » */
 const dayTick = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
 
@@ -230,7 +230,7 @@ function CotDetail({ id }: { id: string }) {
     const line = (name: string, color: string, data: unknown[], extra = {}) => ({ name, type: "line", data, showSymbol: false, connectNulls: true, lineStyle: { width: 1.5, color }, itemStyle: { color }, ...extra });
     const zero = { markLine: { silent: true, symbol: "none", data: [{ yAxis: 0 }], lineStyle: { color: T.line2, type: "solid" }, label: { show: false } } };
     const main = { lineStyle: { width: 2.2, color: SERIES[0] }, ...zero };
-    const time = { type: "time", ...AXIS, splitLine: { show: false }, axisLabel: { ...AXIS.axisLabel, hideOverlap: true, formatter: monthTick },
+    const time = { type: "time", ...AXIS, splitLine: { show: false }, axisLabel: { ...AXIS.axisLabel, hideOverlap: true, formatter: monthTick(range === "52" ? 3 : 6) },
       axisPointer: { label: { formatter: (x: { value: number }) => new Date(x.value).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) } } };
     return {
       tooltip: { ...TOOLTIP, valueFormatter: (v: number) => (v == null ? "n.d." : Math.abs(v) > 1000 ? fmtCompact(v) : fmtNum(v, 2)) },
@@ -252,7 +252,7 @@ function CotDetail({ id }: { id: string }) {
         line("Positions ouvertes", T.mute, at((h) => h.oi), { xAxisIndex: 1, yAxisIndex: 2, areaStyle: { color: alpha(T.mute, 0.25) } }),
       ],
     };
-  }, [hist, price, px, detailed, data]);
+  }, [hist, price, px, detailed, data, range]);
 
   const lsOption = useMemo(() => {
     const h = weekly(data?.history || []).slice(-26);
@@ -378,19 +378,19 @@ function exportCsv(rows: Row[]) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** Le rapport en quatre faits : plus gros achat et plus grosse vente des fonds, plus longue série, dollar */
+/** Le rapport en quatre faits : plus gros achat et plus grosse vente des spéculateurs, plus longue série, dollar */
 function Brief({ data, onSelect }: { data: Row[]; onSelect: (id: string) => void }) {
   const items = useMemo(() => {
-    const out: { id?: string; label: string; name: string; note: string; tone: "up" | "down" | "neutral" }[] = [];
+    const out: { id?: string; label: string; more?: string; name: string; note: string; tone: "up" | "down" | "neutral" }[] = [];
     // Variation rapportée aux positions ouvertes, pour comparer des marchés de tailles différentes
-    const move = (r: Row) => r.fundChange ?? r.weekChange;
+    const move = (r: Row) => r.weekChange;
     const flow = (r: Row) => move(r) / Math.max(1, r.latest.oi);
     const byFlow = [...data].sort((a, b) => flow(b) - flow(a));
     const buy = byFlow[0], sell = byFlow.at(-1);
-    if (buy && flow(buy) > 0) out.push({ id: buy.market.id, tone: "up", label: "Plus gros achat des fonds", name: buy.market.name, note: `${fmtSigned(move(buy))} contrats en 7 jours` });
-    if (sell && flow(sell) < 0) out.push({ id: sell.market.id, tone: "down", label: "Plus grosse vente des fonds", name: sell.market.name, note: `${fmtSigned(move(sell))} contrats en 7 jours` });
+    if (buy && flow(buy) > 0) out.push({ id: buy.market.id, tone: "up", label: "Plus gros achat", more: ", selon sa taille", name: buy.market.name, note: `${fmtSigned(move(buy))} en 7 jours` });
+    if (sell && flow(sell) < 0) out.push({ id: sell.market.id, tone: "down", label: "Plus grosse vente", more: ", selon sa taille", name: sell.market.name, note: `${fmtSigned(move(sell))} en 7 jours` });
     const streak = [...data].sort((a, b) => Math.abs(b.streak) - Math.abs(a.streak))[0];
-    if (streak && Math.abs(streak.streak) >= 3) out.push({ id: streak.market.id, tone: streak.streak > 0 ? "up" : "down", label: "Plus longue série", name: streak.market.name, note: `${Math.abs(streak.streak)} semaines de suite ${streak.streak > 0 ? "à l'achat" : "à la vente"}` });
+    if (streak && Math.abs(streak.streak) >= 3) out.push({ id: streak.market.id, tone: streak.streak > 0 ? "up" : "down", label: "Plus longue série", name: streak.market.name, note: `${Math.abs(streak.streak)} semaines ${streak.streak > 0 ? "d'achats" : "de ventes"}` });
     const fx = data.filter((r) => r.market.group === "Devises" && !["DXY", "MXN"].includes(r.market.id));
     if (fx.length) {
       const longs = fx.filter((r) => (r.fundIndex ?? r.cotIndex) > 50).length;
@@ -404,8 +404,8 @@ function Brief({ data, onSelect }: { data: Row[]; onSelect: (id: string) => void
       {items.map((it) => (
         <li key={it.label}>
           <button disabled={!it.id} onClick={() => it.id && onSelect(it.id)} className="flex h-full w-full flex-col items-start rounded-lg px-3 py-1.5 text-left transition-colors enabled:hover:bg-panel-2">
-            <span className="block text-[13px] text-mute">{it.label}</span>
-            <span className="mt-1 block text-[20px] font-semibold leading-tight sm:text-[22px]">{it.name}</span>
+            <span className="block text-[13px] text-mute">{it.label}<span className="max-lg:hidden">{it.more}</span></span>
+            <span className="mt-1 block text-[20px] font-semibold leading-tight sm:text-[22px]">{it.name.replace(" E-mini", "")}</span>
             <span className={clsx("num mt-1 block text-[14px] leading-snug", it.tone === "up" ? "text-up" : it.tone === "down" ? "text-down" : "text-dim")}>{it.note}</span>
           </button>
         </li>

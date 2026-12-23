@@ -31,6 +31,9 @@ const NO_LEVELS: Level[] = [];
 const KIND_RANK = { eco: 2, trump: 1, news: 0 } as const;
 const rank = (e: ChartEvent) => e.impact * 10 + KIND_RANK[e.kind];
 
+/** Moyenne ajoutée par la page (Macro Pulse), à nommer dans la même couleur */
+export const MA_COLOR = "#c9cfe4";
+
 export default function PriceChart({
   candles, events = NO_EVENTS, selectedId, focusId, assetName, height = 420, digits = 2, live, still = false, showVolume = true, intraday = false, onEventClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false, onBar, sessions = false, levels = NO_LEVELS, dayUp,
 }: {
@@ -122,10 +125,12 @@ export default function PriceChart({
     const indexAt = (t: number) => { let lo = 0, hi = bars.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (bars[m].time <= t) lo = m; else hi = m - 1; } return lo; };
     const snap = (t: number) => bars[indexAt(t)].time;
     const out: Cluster[] = [];
+    // Un titre sorti marché fermé se pose sur la dernière bougie ; seul ce qui n'est pas encore paru va à droite
+    const isAhead = (e: ChartEvent) => e.time >= last + step && e.time * 1000 > Date.now();
     for (const e of [...eventsRef.current].sort((a, b) => a.time - b.time)) {
       if (e.time < first) continue;
       let x: number | null;
-      const ahead = e.time >= last + step;
+      const ahead = isAhead(e);
       if (!ahead) x = ts.timeToCoordinate(tx(snap(e.time)) as UTCTimestamp);
       else {
         // À venir : dans l'espace libre à droite de la dernière bougie
@@ -151,7 +156,7 @@ export default function PriceChart({
     for (const g of out) {
       g.items.sort((a, b) => rank(b) - rank(a) || b.time - a.time);
       g.id = g.items[0].id;
-      if (g.items[0].time >= last + step) continue; // à venir : pas encore de bougie
+      if (isAhead(g.items[0])) continue; // à venir : pas encore de bougie
       g.x = g.xs[g.id];
       const i = indexAt(g.items[0].time);
       const near = bars.slice(Math.max(0, i - reach), i + reach + 1);
@@ -209,7 +214,7 @@ export default function PriceChart({
       vol.current = c.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
       c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0.07 } });
     }
-    ma.current = c.addSeries(LineSeries, { color: T.accent, lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+    ma.current = c.addSeries(LineSeries, { color: MA_COLOR, lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
     c.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(layoutEvents));
     const ro = new ResizeObserver(() => requestAnimationFrame(layoutEvents));
     ro.observe(el.current);
@@ -265,8 +270,11 @@ export default function PriceChart({
       fitted.current = true;
       const ts = chart.current?.timeScale();
       if (data.length < 90) ts?.fitContent();
-      // Sur téléphone, moins de bougies pour qu'elles restent lisibles
-      else ts?.setVisibleLogicalRange({ from: data.length - ((el.current?.clientWidth ?? 999) < 520 ? 70 : 150), to: data.length + ((el.current?.clientWidth ?? 999) < 520 ? 5 : 10) });
+      else {
+        // Sur téléphone, moins de bougies pour qu'elles restent lisibles. À droite, la place d'un nom de niveau.
+        const w = (el.current?.clientWidth ?? 999) - 70, bars = w < 450 ? 66 : 150;
+        ts?.setVisibleLogicalRange({ from: data.length - bars, to: data.length + Math.ceil((bars * 88) / Math.max(200, w - 88)) });
+      }
     }
     layoutEvents();
   }, [candles, line, intraday, showVolume, tx]);

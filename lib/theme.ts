@@ -19,7 +19,7 @@ export const T = {
 } as const;
 
 /** Séries à comparer sur un même graphique : distinctes entre elles, sans reprendre le vert et le rouge du prix. */
-export const SERIES = ["#8fb0f7", "#e5ae45", "#c58bd6", "#8790b2"] as const;
+export const SERIES = ["#8fb0f7", "#e6e9f8", "#c58bd6", "#8790b2"] as const;
 
 /** Couleur hexadécimale avec transparence. */
 export const alpha = (hex: string, a: number) => {

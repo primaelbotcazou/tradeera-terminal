@@ -29,7 +29,7 @@ export default function CotMap({ rows, sel, onSelect }: { rows?: MapRow[]; sel: 
   return (
     <Panel title={<><span className="max-sm:hidden">Un an de positionnement</span><span className="sm:hidden">Six mois de positionnement</span></>}
       subtitle={h && h.dates ? `${h.market.name}, rapport du ${week(h.dates[hot!.k])} : index ${h.trail![hot!.k]}` : <>COT Index des spéculateurs, semaine par semaine. <span className="max-lg:hidden">Survole une case pour lire la valeur.</span><span className="lg:hidden">Touche une ligne pour ouvrir le marché.</span></>}
-      right={<div className="num flex items-center gap-2 text-[13px] text-mute"><span>Vendeurs</span><span className="flex h-2.5 w-32">{Array.from({ length: 16 }, (_, i) => <span key={i} className="flex-1" style={{ background: color((i / 15) * 100) }} />)}</span><span>Acheteurs</span></div>}>
+      right={<div className="num flex items-center gap-2 text-[13px] text-mute"><span>Plus bas de 3 ans</span><span className="flex h-2.5 w-32">{Array.from({ length: 16 }, (_, i) => <span key={i} className="flex-1" style={{ background: color((i / 15) * 100) }} />)}</span><span>Plus haut</span></div>}>
       {!rows ? <Skeleton className="h-96" /> : (
         <div onMouseLeave={() => setHot(null)}>
           {list.map((r, i) => (

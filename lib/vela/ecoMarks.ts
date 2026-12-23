@@ -58,13 +58,13 @@ export async function ecoMarks(symbol: string): Promise<TimelineMark[]> {
   for (const r of macro.releases) {
     const t = (r.kind === "FED" ? nyTime(r.date, 14, 0) : nyTime(r.date, 8, 30)) * 1000;
     if (calTimes.has(Math.round(t / 3_600_000))) continue; // déjà présent via le calendrier
-    const tone = r.tone === "hawkish" ? T.up : r.tone === "dovish" ? T.down : T.electric2;
+    // Une seule couleur : vert et rouge diraient le sens du dollar sur un graphique d'or
     marks.push({
       id: `fred-${r.kind}-${r.date}`,
       time: t,
       title: `USD · ${r.label}`,
       group: "eco",
-      glyph: { shape: "circle", color: tone, letter: "US" },
+      glyph: { shape: "circle", color: T.electric2, letter: "US" },
       tooltip: `USD · ${r.label} (${r.period}) : ${r.display}`,
       content: {
         panel: {
