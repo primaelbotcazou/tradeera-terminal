@@ -2,16 +2,16 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
-import { Segmented, Check, Skeleton, ErrorState, Fact } from "@/components/ui";
+import { Segmented, Check, ScrollX, Skeleton, ErrorState, Fact } from "@/components/ui";
 import { useMounted } from "@/lib/useMounted";
 import { useAsset } from "@/lib/useAsset";
 import { ASSET_CCY } from "@/lib/chartEvents";
 import { BY_ID, withArticle } from "@/lib/instruments";
-import { dayReaction, kindOf, nextRelease, ordinaryDay, type Release } from "@/lib/releases";
+import { byRelease, dayReaction, kindOf, nextRelease, ordinaryDay, type Release } from "@/lib/releases";
 import type { Candle } from "@/components/charts/PriceChart";
 import { countdown, fmtNum, fmtPct, tone } from "@/lib/format";
 
-interface CalEvent { id: string; title: string; currency: string; date: string; impact: "High" | "Medium" | "Low" | "Holiday"; forecast: string; previous: string; actual?: string }
+interface CalEvent { id: string; title: string; currency: string; date: string; impact: "High" | "Medium" | "Low" | "Holiday"; forecast: string; previous: string; actual?: string; official?: boolean }
 
 const CCYS = ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "CNY"];
 const IMPACT = { High: { label: "Fort", level: 3 }, Medium: { label: "Moyen", level: 2 }, Low: { label: "Faible", level: 1 }, Holiday: { label: "Férié", level: 0 } } as const;
@@ -25,6 +25,7 @@ function Impact({ i }: { i: CalEvent["impact"] }) {
 
 export default function CalendarPage() {
   const { data, error, isLoading } = useApi<CalEvent[]>("/api/calendar", 300);
+  const [asset] = useAsset();
   const [ccys, setCcys] = useState<Set<string>>(new Set(CCYS));
   const [impact, setImpact] = useState<"all" | "medium" | "high">("medium");
   const mounted = useMounted();
@@ -32,7 +33,7 @@ export default function CalendarPage() {
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
   const events = useMemo(() => (data || []).filter((e) =>
-    ccys.has(e.currency) && (impact === "all" || (impact === "medium" ? e.impact === "High" || e.impact === "Medium" : e.impact === "High"))), [data, ccys, impact]);
+    ccys.has(e.currency) && (impact === "all" || (impact === "medium" ? e.impact === "High" || e.impact === "Medium" : e.impact === "High"))).sort(byRelease(ASSET_CCY[asset] ?? [])), [data, ccys, impact, asset]);
 
   const days = useMemo(() => {
     const m = new Map<string, CalEvent[]>();
@@ -43,20 +44,20 @@ export default function CalendarPage() {
     return [...m];
   }, [events]);
 
-  const [asset] = useAsset();
   const next = nextRelease(events, ASSET_CCY[asset] ?? [])?.next ?? events.find((e) => new Date(e.date).getTime() > Date.now());
-  const nextDate = next?.date;
   // La source ne donne pas toujours le résultat : la colonne n'apparaît que s'il y en a au moins un
   const results = events.some((e) => e.actual);
+  // Dernier jour couvert par le flux ; au-delà, dates officielles seulement
+  const later = data?.some((e) => e.official) ? data.filter((e) => !e.official).at(-1)?.date : undefined;
   const toggle = (c: string) => setCcys((s) => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; });
 
   return (
-    <div className="desk xl:grid-cols-[minmax(0,1fr)_320px]">
+    <div className="desk xl:min-h-[calc(100dvh-5.25rem)] xl:grid-cols-[minmax(0,1fr)_320px]">
       <section className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-5 py-2">
-          <div className="no-bar flex max-w-full gap-4 overflow-x-auto">
+          <ScrollX><div className="flex w-max gap-4">
             {CCYS.map((c) => <Check key={c} on={ccys.has(c)} onClick={() => toggle(c)}>{c}</Check>)}
-          </div>
+          </div></ScrollX>
           <div className="sm:ml-auto"><Segmented value={impact} onChange={setImpact} size="xs" options={[{ value: "all", label: "Tout" }, { value: "medium", label: "Moyen et fort" }, { value: "high", label: "Fort" }]} /></div>
         </div>
         {error ? <div className="p-5"><ErrorState error={error} /></div> : isLoading && !data ? <div className="space-y-2 p-5">{Array.from({ length: 12 }).map((_, i) => <Skeleton key={i} className="h-9" />)}</div> : (
@@ -102,7 +103,7 @@ export default function CalendarPage() {
             </>
           ) : null}
           <PastReaction events={data} asset={asset} />
-          <p className="mt-6 text-[13px] text-mute">{mounted ? `Heures de ${Intl.DateTimeFormat().resolvedOptions().timeZone.split("/").pop()?.replace("_", " ")}. ` : ""}Semaine en cours et suivante.</p>
+          <p className="mt-6 text-[13px] text-mute">{mounted ? `Heures de ${Intl.DateTimeFormat().resolvedOptions().timeZone.split("/").pop()?.replace("_", " ")}. ` : ""}{later && `Après le ${new Date(later).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}, seulement les grands rendez-vous dont la date est officielle : leurs prévisions arrivent la semaine de la publication.`}</p>
         </div>
       </aside>
     </div>
@@ -125,8 +126,9 @@ function PastReaction({ events, asset }: { events?: CalEvent[]; asset: string })
     <div className="mt-8">
       <p className="font-semibold">{BY_ID[asset]?.name}, réaction passée</p>
       <p className="text-[13px] text-mute">Les jours de publication : {past[0].r.label.replace(/^./, (c) => c.toLowerCase())}</p>
-      <p className="num mt-1 text-[13px] leading-snug text-dim">{withArticle(asset).replace(/^./, (c) => c.toUpperCase())} bouge de {fmtNum(avg, 2)}&nbsp;% en moyenne{normal ? `, contre ${fmtNum(normal, 2)}\u00a0% un jour ordinaire` : ""}.</p>
-      <ul className="num mt-3 space-y-1">
+      <p className="num mt-1 text-[13px] leading-snug text-dim">{withArticle(asset).replace(/^./, (c) => c.toUpperCase())} bouge de {fmtNum(avg, 2)}&nbsp;% en moyenne{normal ? `, contre ${fmtNum(normal, 2)}\u00a0% un jour ordinaire` : ""}, sur {past.length} publications.</p>
+      <p className="mt-3 grid grid-cols-[4.2rem_3rem_1fr] gap-2 text-[12px] text-mute"><span>Date</span><span className="col-span-1 whitespace-nowrap">Publié{["CPI", "PCE"].includes(past[0].r.kind) ? ", sur un an" : ""}</span><span className="text-right">{BY_ID[asset]?.name}, ce jour-là</span></p>
+      <ul className="num mt-1 space-y-1">
         {past.map(({ r, d }) => (
           <li key={r.date} className="grid grid-cols-[4.2rem_3rem_1fr_3.9rem] items-center gap-2 text-[13px]">
             <span className="text-mute">{new Date(r.date).toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" })}</span>

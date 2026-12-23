@@ -14,6 +14,16 @@ export const fmtPct = (v: number | null | undefined, d = 2) => {
   return `${r > 0 ? "+" : ""}${fmtNum(r, d)}${NB}%`;
 };
 
+/** Un taux se lit en % et bouge en points de base, pas comme une action */
+export const isYield = (id: string) => id === "US10Y";
+export const fmtPrice = (id: string, v: number, d: number) => `${fmtNum(v, d)}${isYield(id) ? `${NB}%` : ""}`;
+/** Variation d'un prix en %, ou d'un taux en points de base */
+export const fmtMove = (id: string, pct: number, price: number, d = 2) => {
+  if (!isYield(id)) return fmtPct(pct, d);
+  const bp = (price - price / (1 + pct / 100)) * 100;
+  return `${Number(bp.toFixed(1)) > 0 ? "+" : ""}${fmtNum(bp, 1)}${NB}pb`;
+};
+
 export const fmtCompact = (v: number) => {
   const a = Math.abs(v);
   const f = (x: number, d: number) => x.toLocaleString("fr-FR", { maximumFractionDigits: d });
@@ -44,8 +54,8 @@ export function countdown(iso: string) {
   const s = (new Date(iso).getTime() - Date.now()) / 1000;
   if (s <= 0) return "publié";
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-  if (d) return `dans ${d} j ${h} h`;
-  if (h) return `dans ${h} h ${m} min`;
+  if (d) return h ? `dans ${d} j ${h} h` : `dans ${d} j`;
+  if (h) return m ? `dans ${h} h ${m} min` : `dans ${h} h`;
   return `dans ${m} min ${Math.floor(s % 60)} s`;
 }
 

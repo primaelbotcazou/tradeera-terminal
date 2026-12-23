@@ -74,6 +74,7 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
             timeframe: "D",
             live: true,
             locale: "fr",
+            timezone: "Europe/Paris",
             theme,
             upColor: T.up,
             downColor: T.down,

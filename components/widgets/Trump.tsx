@@ -48,7 +48,7 @@ export function TrumpCard({ it, active, onClick, compact, repeats, withRead, mea
       {/* Sous 25, le titre ne concerne pas les marchés : un simple chiffre */}
       {it.score >= 25 ? <Ring value={it.score} /> : <span className="num w-[42px] shrink-0 pt-0.5 text-center text-[14px] text-mute" title="Impact estimé sur 100">{it.score}</span>}
       <div className="min-w-0 flex-1">
-        <p className={clsx("leading-snug", it.kind === "post" ? "text-[15px] font-semibold text-fg" : "text-[14px] text-fg", compact && "line-clamp-2")}>
+        <p className={clsx("leading-snug", it.kind === "post" && it.score >= 25 ? "text-[15px] font-semibold text-fg" : it.score >= 25 ? "text-[14px] text-fg" : "text-[14px] text-dim", (compact || (it.score < 25 && !active)) && "line-clamp-2")}>
           {it.title}
         </p>
         <p className="mt-0.5 text-[13px] text-mute" title={repeats?.map((r) => `${r.source} : ${r.title}`).join("\n")}>

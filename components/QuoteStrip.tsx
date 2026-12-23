@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
 import { useBinanceTrade } from "@/lib/useBinance";
 import { useFlash } from "@/lib/useFlash";
-import { fmtNum, fmtPct } from "@/lib/format";
+import { fmtMove, fmtPrice } from "@/lib/format";
 
 export interface QuoteDTO { id: string; name: string; digits: number; price: number; change: number; changePct: number; spark: number[] }
 
@@ -11,7 +11,8 @@ export interface QuoteDTO { id: string; name: string; digits: number; price: num
 export function liveQuote(q: QuoteDTO, live?: number) {
   const price = live ?? q.price;
   const prev = q.price - q.change;
-  return { price, pct: prev ? ((price - prev) / prev) * 100 : q.changePct };
+  // Sans prix en direct, la variation publiée par la source : la même partout
+  return { price, pct: live != null && prev ? ((price - prev) / prev) * 100 : q.changePct };
 }
 
 function Item({ q, live }: { q: QuoteDTO; live?: number }) {
@@ -19,8 +20,8 @@ function Item({ q, live }: { q: QuoteDTO; live?: number }) {
   return (
     <span className="num flex shrink-0 items-baseline gap-2 text-[13px]">
       <span className="text-dim">{q.name}</span>
-      <span className={clsx("text-fg", useFlash(price))}>{fmtNum(price, q.digits > 3 ? 4 : q.digits)}</span>
-      <span className={pct >= 0 ? "text-up" : "text-down"}>{fmtPct(pct)}</span>
+      <span className={clsx("text-fg", useFlash(price))}>{fmtPrice(q.id, price, q.digits > 3 ? 4 : q.digits)}</span>
+      <span className={pct >= 0 ? "text-up" : "text-down"}>{fmtMove(q.id, pct, price)}</span>
     </span>
   );
 }

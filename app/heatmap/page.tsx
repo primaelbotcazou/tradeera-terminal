@@ -4,13 +4,16 @@ import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
 import { Panel, Segmented, Skeleton, ErrorState, Sparkline, CenterBar, Ccy } from "@/components/ui";
 import { type AssetClass, BY_ID } from "@/lib/instruments";
-import { fmtNum, fmtPct, heatColor, tone } from "@/lib/format";
+import { fmtMove, fmtPct, fmtPrice, heatColor, tone } from "@/lib/format";
 
 interface Cell { id: string; name: string; cls: AssetClass; price: number; d1: number; w1: number; m1: number; m3: number; ytd: number | null; spark: number[]; sparkM3?: number[]; sparkYtd?: number[] }
 interface Heat { cells: Cell[]; strength: Record<"d1" | "w1" | "m1", { ccy: string; value: number }[]> }
 type TF = "d1" | "w1" | "m1" | "m3" | "ytd";
 const TF_LABEL: Record<TF, string> = { d1: "Jour", w1: "Semaine", m1: "Mois", m3: "3 mois", ytd: String(new Date().getFullYear()) };
 const SCALE: Record<TF, number> = { d1: 2, w1: 4, m1: 8, m3: 15, ytd: 25 };
+/** Le VIX, les cryptos et le gaz bougent bien plus que les autres : même couleur pour un même degré de surprise */
+const WILD: Record<string, number> = { VIX: 4, BTCUSD: 2, ETHUSD: 2, NATGAS: 2 };
+const heat = (id: string, v: number | null, tf: TF) => heatColor(v ?? 0, SCALE[tf] * (WILD[id] ?? 1));
 
 export default function HeatmapPage() {
   const { data, error, isLoading } = useApi<Heat>("/api/heatmap", 10);
@@ -37,10 +40,10 @@ export default function HeatmapPage() {
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
               {cells.map((c) => (
                 <div key={c.id} className="tile rounded-[10px]">
-                  <div className="grid h-full grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 rounded-[10px] px-4 py-3 max-sm:px-3" style={{ background: heatColor(c[tf] ?? 0, SCALE[tf]) }}>
+                  <div className="grid h-full grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 rounded-[10px] px-4 py-3 max-sm:px-3" style={{ background: heat(c.id, c[tf], tf) }}>
                     <p className="font-medium max-sm:col-span-2 max-sm:text-[14px] sm:truncate">{c.name}</p>
-                    <p className="text-right text-[18px] font-semibold max-sm:order-1 max-sm:text-left">{c[tf] == null ? "n.d." : fmtPct(c[tf])}</p>
-                    <p className="text-[13px] max-sm:order-2 max-sm:text-right">{fmtNum(c.price, Math.min(BY_ID[c.id]?.digits ?? 2, 4))}</p>
+                    <p className="text-right text-[18px] font-semibold max-sm:order-1 max-sm:text-left">{c[tf] == null ? "n.d." : fmtMove(c.id, c[tf]!, c.price)}</p>
+                    <p className="text-[13px] max-sm:order-2 max-sm:text-right">{fmtPrice(c.id, c.price, Math.min(BY_ID[c.id]?.digits ?? 2, 4))}</p>
                     <span className="text-right max-sm:hidden" title={tf === "m3" ? "Trois mois" : tf === "ytd" ? "Depuis le 1er janvier" : "30 dernières séances"}><Sparkline data={(tf === "m3" ? c.sparkM3 : tf === "ytd" ? c.sparkYtd : null) ?? c.spark} width={64} height={18} color="rgba(255,255,255,.75)" /></span>
                   </div>
                 </div>
@@ -62,7 +65,7 @@ export default function HeatmapPage() {
               <thead className="sticky top-0 bg-panel"><tr><th className="text-left">Actif</th>{tfs.map((k) => <th key={k} className="text-right">{TF_LABEL[k]}</th>)}</tr></thead>
               <tbody>
                 {(data?.cells || []).map((c) => (
-                  <tr key={c.id}><td className="whitespace-nowrap font-medium">{c.name}</td>{tfs.map((k) => <td key={k} className="whitespace-nowrap text-right" style={{ background: heatColor(c[k] ?? 0, SCALE[k]) }}>{c[k] == null ? "n.d." : fmtPct(c[k], 1).replace(/\s*%$/, "")}</td>)}</tr>
+                  <tr key={c.id}><td className="whitespace-nowrap font-medium">{c.name}</td>{tfs.map((k) => <td key={k} className="whitespace-nowrap text-right" style={{ background: heat(c.id, c[k], k) }}>{c[k] == null ? "n.d." : fmtPct(c[k], 1).replace(/\s*%$/, "")}</td>)}</tr>
                 ))}
               </tbody>
             </table>

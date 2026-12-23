@@ -36,7 +36,7 @@ export default function OptionsPage() {
     };
     const marks = [
       { v: data.spot, name: `Prix ${strike(Math.round(data.spot * (data.spot < 1000 ? 100 : 1)) / (data.spot < 1000 ? 100 : 1))}`, color: T.fg, type: "solid" },
-      { v: data.gammaFlip, name: "Bascule", color: T.gold, type: "dashed" },
+      { v: data.gammaFlip, name: "Bascule", color: T.dim, type: "dashed" },
       { v: data.callWall, name: "Mur calls", color: T.up, type: "dotted" },
       { v: data.putWall, name: "Mur puts", color: T.down, type: "dotted" },
     ].filter((x) => x.v != null).map((x) => ({ ...x, y: at(x.v!) })).sort((x, y) => x.y - y.y);
@@ -135,11 +135,11 @@ export default function OptionsPage() {
               <div className="desk md:grid-cols-[1.4fr_1fr]">
                 <Panel title="Volume par échéance" subtitle="Calls au-dessus, puts en dessous"><EChart option={expOpt} height={190} /></Panel>
                 <Panel title="Primes échangées aujourd'hui">
-                  <div className="num space-y-3">
+                  <div className="num flex h-full flex-col justify-between gap-3">
+                    <p className="text-[14px] leading-snug text-dim">{data.callPremium + data.putPremium > 0 ? <>Les {data.putPremium > data.callPremium ? "puts" : "calls"} pèsent <span className="font-semibold text-fg">{fmtNum((Math.max(data.putPremium, data.callPremium) / (data.callPremium + data.putPremium)) * 100, 0)}&nbsp;%</span> des primes, pour {fmtNum(((data.putPremium > data.callPremium ? data.putVolume : data.callVolume) / Math.max(1, data.putVolume + data.callVolume)) * 100, 0)}&nbsp;% des contrats.</> : "Pas encore d'échange aujourd'hui."}</p>
                     {([["Calls", data.callPremium, "up"], ["Puts", data.putPremium, "down"]] as const).map(([l, v, c]) => (
                       <div key={l}><p className="mb-1.5 flex justify-between"><span>{l}</span><span className="font-semibold">{fmtMoney(v)}</span></p><Bar value={v} max={Math.max(1, data.callPremium + data.putPremium)} tone={c} /></div>
                     ))}
-                    <p className="text-[14px] leading-snug text-dim">{data.callPremium + data.putPremium > 0 ? <>Les {data.putPremium > data.callPremium ? "puts" : "calls"} pèsent <span className="font-semibold text-fg">{fmtNum((Math.max(data.putPremium, data.callPremium) / (data.callPremium + data.putPremium)) * 100, 0)}&nbsp;%</span> des primes, pour {fmtNum(((data.putPremium > data.callPremium ? data.putVolume : data.callVolume) / Math.max(1, data.putVolume + data.callVolume)) * 100, 0)}&nbsp;% des contrats.</> : "Pas encore d'échange aujourd'hui."}</p>
                   </div>
                 </Panel>
               </div>

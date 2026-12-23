@@ -13,7 +13,7 @@ import { TrumpCard, type TrumpItem } from "@/components/widgets/Trump";
 import { BY_ID } from "@/lib/instruments";
 import { fmtPct, countdown, heatColor, timeAgo, tone } from "@/lib/format";
 import { ASSET_CCY, type CalEvent } from "@/lib/chartEvents";
-import { nextRelease } from "@/lib/releases";
+import { byRelease, nextRelease } from "@/lib/releases";
 import { groupDuplicates } from "@/lib/trumpInsights";
 
 const Grid = WidthProvider(Responsive);
@@ -83,7 +83,6 @@ function Brief({ cal, trump, cot, asset }: { cal?: CalEvent[]; trump?: TrumpItem
   const found = cal ? nextRelease(cal, ASSET_CCY[asset] ?? []) : null;
   const cell = "flex min-w-0 flex-col justify-center rounded-xl px-5 py-1 transition-colors hover:bg-white/4";
   const label = "truncate text-[13px] text-mute", big = "mt-0.5 truncate text-[17px] font-semibold leading-snug";
-  const buyers = !!cot && cot.cotIndex >= 50;
   return (
     <section className="grid h-full md:grid-cols-3">
       <Link href="/calendar" className={cell}>
@@ -91,20 +90,17 @@ function Brief({ cal, trump, cot, asset }: { cal?: CalEvent[]; trump?: TrumpItem
         {found ? <>
           <p className={big}>{found.next.title}</p>
           <p className="num truncate text-[14px] text-dim">{found.next.currency}, <span className="text-gold">{countdown(found.next.date)}</span>{found.next.forecast && `, prévu ${found.next.forecast}`}{found.others > 0 && `, et ${found.others} autre${found.others > 1 ? "s" : ""}`}</p>
-        </> : cal ? <p className="text-dim">Rien de majeur d&apos;ici la fin de la semaine prochaine.</p> : <Skeleton className="mt-1 h-11" />}
+        </> : cal ? <p className="text-dim">Rien de majeur d&apos;annoncé.</p> : <Skeleton className="mt-1 h-11" />}
       </Link>
       <Link href="/trump" className={cell}>
-        <p className={label}>Trump, le titre le plus fort des dernières 24 h</p>
-        {trump ? <>
-          <p className={big} title={trump.title}>{trump.title}</p>
-          <p className="num truncate text-[14px] text-dim">{trump.source}, {timeAgo(trump.date)}, impact <span className="font-semibold text-gold">{trump.score}</span> sur 100</p>
-        </> : <p className="text-dim">Rien de notable.</p>}
+        <p className={clsx(label, "num")}>{trump ? <>Trump, {timeAgo(trump.date)}, impact <span className="font-semibold text-gold">{trump.score}</span> sur 100</> : "Trump"}</p>
+        {trump ? <p className="mt-0.5 line-clamp-2 text-[15px] font-semibold leading-[1.35] max-md:line-clamp-4" title={trump.title}>{trump.title}</p> : <p className="text-dim">Rien de notable depuis 24 h.</p>}
       </Link>
       <Link href={cot ? `/cot?m=${cot.market.id}` : "/cot"} className={cell}>
         <p className={label}>Position la plus tendue</p>
         {cot ? <>
           <p className={big}>{cot.market.name}</p>
-          <p className="num truncate text-[14px] text-dim">Spéculateurs {cot.cotIndex >= 90 || cot.cotIndex <= 10 ? "à l'extrême " : ""}<span className={clsx("font-semibold", buyers ? "text-up" : "text-down")}>{buyers ? "acheteurs" : "vendeurs"}</span>, index {Math.round(cot.cotIndex)} sur 100</p>
+          <p className="num truncate text-[14px] text-dim">Spéculateurs <span className="font-semibold text-fg">{cot.cotIndex >= 90 ? "au plus haut" : cot.cotIndex <= 10 ? "au plus bas" : cot.cotIndex >= 50 ? "en haut" : "en bas"}</span> de 3 ans, index {Math.round(cot.cotIndex)} sur 100</p>
         </> : <Skeleton className="mt-1 h-11" />}
       </Link>
     </section>
@@ -147,7 +143,7 @@ export default function Home() {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
-  const events = useMemo(() => (cal || []).filter((e) => e.impact === "High" && new Date(e.date).getTime() > Date.now()).slice(0, 8), [cal]);
+  const events = useMemo(() => (cal || []).filter((e) => e.impact === "High" && new Date(e.date).getTime() > Date.now()).sort(byRelease(ASSET_CCY[asset] ?? [])).slice(0, 8), [cal, asset]);
   // Une même information reprise par plusieurs médias ne compte qu'une fois
   const topTrump = useMemo(() => groupDuplicates((trump?.items || []).filter((i) => Date.now() - new Date(i.date).getTime() < 48 * 3600e3)).sort((a, b) => b.main.score - a.main.score).slice(0, 6), [trump]);
   const strongest = topTrump.find((g) => Date.now() - new Date(g.main.date).getTime() < 24 * 3600e3)?.main;
@@ -165,15 +161,15 @@ export default function Home() {
         return <ChartBlock asset={asset} onAsset={setAsset} tools={<span className="flex items-center gap-3">{more(`/chart?s=${asset}`, "Agrandir")}{close}</span>} />;
       case "events":
         return (
-          <Panel className="h-full" title="Publications à fort impact" right={<>{more("/calendar", "Calendrier")}{close}</>} bodyClass="overflow-y-auto px-5 pb-3">
+          <Panel className="h-full" title="Publications à fort impact" right={<>{more("/calendar", "Calendrier")}{close}</>} bodyClass="fade-b overflow-y-auto px-5">
             <ul>
               {cal ? events.length ? events.map((e, k) => (
                 <li key={e.id} className="flex gap-3 border-t border-line py-2 first:border-0">
                   <Ccy code={e.currency} />
-                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{e.title}</p><p className="num text-[13px] text-mute">{new Date(e.date).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}{e.forecast && `, prévu ${e.forecast}`}</p></div>
+                  <div className="min-w-0 flex-1"><p className="truncate font-medium">{e.title}</p><p className="num text-[13px] text-mute">{new Date(e.date).toLocaleString("fr-FR", { ...(Date.parse(e.date) - Date.now() < 6 * 864e5 ? { weekday: "short" } : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" })}{e.forecast && `, prévu ${e.forecast}`}</p></div>
                   {e.date !== events[k - 1]?.date && <span className="num whitespace-nowrap text-[13px] text-gold">{countdown(e.date)}</span>}
                 </li>
-              )) : <li className="text-dim">Rien de majeur d&apos;ici la fin de la semaine prochaine.</li> : <li><Skeleton className="h-40" /></li>}
+              )) : <li className="text-dim">Rien de majeur d&apos;annoncé.</li> : <li><Skeleton className="h-40" /></li>}
             </ul>
           </Panel>
         );
@@ -202,7 +198,7 @@ export default function Home() {
           <Panel className="h-full" title="Positions les plus tendues" right={<>{more("/cot", "COT")}{close}</>} bodyClass="flex flex-col justify-between overflow-y-auto px-5 pb-4 pt-1">
             {cotExtremes.map((c) => (
               <Link href={`/cot?m=${c.market.id}`} key={c.market.id} className="num flex items-center gap-4 py-1.5 hover:text-accent">
-                <span className="w-32 shrink-0 truncate">{c.market.name}</span><RangeMark value={c.cotIndex} /><span className={clsx("w-8 shrink-0 text-right font-semibold", c.cotIndex >= 90 ? "text-up" : c.cotIndex <= 10 ? "text-down" : "text-fg")}>{Math.round(c.cotIndex)}</span>
+                <span className="w-36 shrink-0 truncate">{c.market.name}</span><RangeMark value={c.cotIndex} /><span className={clsx("w-8 shrink-0 text-right font-semibold", c.cotIndex >= 90 || c.cotIndex <= 10 ? "text-fg" : "text-dim")}>{Math.round(c.cotIndex)}</span>
               </Link>
             ))}
             {cot && <p className="mt-2 text-[13px] text-mute">COT Index sur 3 ans, de 0 (vendeur) à 100 (acheteur).</p>}

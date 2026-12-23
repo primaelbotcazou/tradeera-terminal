@@ -1,6 +1,6 @@
 "use client";
 import clsx from "clsx";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { fmtNum } from "@/lib/format";
 import { useTween } from "@/lib/useFlash";
 
@@ -59,7 +59,26 @@ export function Segmented<T extends string>({ value, options, onChange, size = "
       ))}
     </div>
   );
-  return scroll ? <div className="no-bar max-w-full overflow-x-auto">{bar}</div> : bar;
+  return scroll ? <ScrollX active={value}>{bar}</ScrollX> : bar;
+}
+
+/** Une ligne plus large que l'écran : le bord droit s'efface tant qu'il reste à voir, et l'option choisie reste visible. */
+export function ScrollX({ children, active, className }: { children: ReactNode; active?: string; className?: string }) {
+  const el = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const look = () => { const e = el.current; if (e) setMore(e.scrollWidth - e.clientWidth - e.scrollLeft > 4); };
+  useEffect(() => {
+    if (!el.current) return;
+    const ro = new ResizeObserver(look);
+    ro.observe(el.current);
+    if (el.current.firstElementChild) ro.observe(el.current.firstElementChild);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    const e = el.current, b = e?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (e && b && (b.offsetLeft < e.scrollLeft || b.offsetLeft + b.offsetWidth > e.scrollLeft + e.clientWidth - 24)) e.scrollLeft = b.offsetLeft - e.clientWidth / 2 + b.offsetWidth / 2;
+  }, [active]);
+  return <div ref={el} onScroll={look} className={clsx("no-bar max-w-full overflow-x-auto", more && "[mask-image:linear-gradient(90deg,#000_calc(100%-32px),transparent)]", className)}>{children}</div>;
 }
 
 /** Choix multiple : une case cochée par option retenue. */

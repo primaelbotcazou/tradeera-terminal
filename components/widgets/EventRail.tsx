@@ -17,7 +17,7 @@ export default function EventRail({ asset, onFocus, className }: { asset: string
   const all = useChartEvents(asset, 60, ALL);
   const [now, setNow] = useState(0);
   useEffect(() => { setNow(Date.now() / 1000); const t = setInterval(() => setNow(Date.now() / 1000), 1000); return () => clearInterval(t); }, []);
-  const next = all.filter((e) => e.kind === "eco" && e.time > now).slice(0, 12);
+  const next = all.filter((e) => e.kind === "eco" && e.time > now).slice(0, 5);
   const recent = all.filter((e) => e.time <= now && (e.kind !== "eco" || (now - e.time < 4 * 86400 && !!e.actual))).reverse().slice(0, 30);
   const groups = next.reduce<[string, ChartEvent[]][]>((g, e) => { const d = day(e.time); if (g.at(-1)?.[0] === d) g.at(-1)![1].push(e); else g.push([d, [e]]); return g; }, []);
   if (!now) return <div className={className} />;
@@ -41,7 +41,7 @@ export default function EventRail({ asset, onFocus, className }: { asset: string
             ))}
           </div>
         ))}
-        {!next.length && <p className="mt-2 text-[13px] text-mute">Aucune publication importante prévue pour cet actif d&apos;ici la fin de la semaine prochaine.</p>}
+        {!next.length && <p className="mt-2 text-[13px] text-mute">Aucune publication importante annoncée pour cet actif.</p>}
       </section>
       <section className="border-t border-line px-5 pb-6 pt-4">
         <h2 className="text-[16px] font-semibold">Ce qui vient de tomber</h2>

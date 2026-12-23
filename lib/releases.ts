@@ -24,13 +24,15 @@ export function withActuals<E extends { currency: string; title: string; date: s
   });
 }
 
-/** À la même minute : d'abord les devises de l'actif suivi, puis le dollar, puis le reste */
-export function nextRelease<E extends { currency: string; date: string; impact: string }>(events: E[], ccys: string[], now = Date.now()): { next: E; others: number } | null {
-  const ahead = events.filter((e) => e.impact === "High" && Date.parse(e.date) > now).sort((a, b) => a.date.localeCompare(b.date));
-  if (!ahead.length) return null;
+/** Ordre d'une liste d'annonces : par heure, et à la même minute d'abord les devises de l'actif suivi, puis le dollar, puis le reste */
+export const byRelease = (ccys: string[]) => {
   const order = (c: string) => (ccys.includes(c) ? ccys.indexOf(c) : c === "USD" ? 8 : 9);
-  const same = ahead.filter((e) => e.date === ahead[0].date).sort((a, b) => order(a.currency) - order(b.currency));
-  return { next: same[0], others: same.length - 1 };
+  return <E extends { currency: string; date: string }>(a: E, b: E) => a.date.localeCompare(b.date) || order(a.currency) - order(b.currency);
+};
+
+export function nextRelease<E extends { currency: string; date: string; impact: string }>(events: E[], ccys: string[], now = Date.now()): { next: E; others: number } | null {
+  const ahead = events.filter((e) => e.impact === "High" && Date.parse(e.date) > now).sort(byRelease(ccys));
+  return ahead.length ? { next: ahead[0], others: ahead.filter((e) => e.date === ahead[0].date).length - 1 } : null;
 }
 
 /** Variation de l'actif le jour d'une publication, puis cinq séances plus tard, sur bougies journalières */

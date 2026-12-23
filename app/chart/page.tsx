@@ -14,8 +14,8 @@ const VelaTerminal = dynamic(() => import("@/components/charts/VelaTerminal").th
 
 const QUICK = [
   { s: "XAUUSD", l: "Or" }, { s: "EURUSD", l: "EUR/USD" }, { s: "GBPUSD", l: "GBP/USD" }, { s: "USDJPY", l: "USD/JPY" },
-  { s: "SPX", l: "S&P 500" }, { s: "NDX", l: "Nasdaq" }, { s: "DAX", l: "DAX" }, { s: "DXY", l: "DXY" },
-  { s: "WTI", l: "WTI" }, { s: "BTCUSDT", l: "BTC" }, { s: "ETHUSDT", l: "ETH" },
+  { s: "SPX", l: "S&P 500" }, { s: "NDX", l: "Nasdaq 100" }, { s: "DAX", l: "DAX" }, { s: "DXY", l: "Dollar Index" },
+  { s: "WTI", l: "Pétrole WTI" }, { s: "BTCUSDT", l: "Bitcoin" }, { s: "ETHUSDT", l: "Ether" },
 ];
 const NATIVES = [
   { type: "olin.cot-index", label: "COT Index (CFTC)" },
@@ -212,14 +212,7 @@ function PineChart() {
   return (
     <div className="flex h-[calc(100dvh-13rem)] min-h-[460px] flex-col overflow-clip rounded-xl border border-accent/11 bg-panel lg:h-[calc(100dvh-8.6rem)]">
       <div className="flex flex-wrap items-center gap-4 border-b border-line px-5 py-2">
-        <div className="flex flex-wrap gap-x-4">
-          {QUICK.map((q) => (
-            <button key={q.s} onClick={() => go(q.s)}
-              className={clsx("py-1 text-[14px]", symbol.replace(/^[A-Z]+:/, "") === q.s ? "font-semibold text-accent" : "text-dim hover:text-fg")}>
-              {q.l}
-            </button>
-          ))}
-        </div>
+        <div className="min-w-0"><Segmented scroll size="xs" value={symbol.replace(/^[A-Z]+:/, "")} onChange={go} options={QUICK.map((q) => ({ value: q.s, label: q.l }))} /></div>
         <button onClick={() => setOpen((o) => !o)} className={clsx("ml-auto rounded-md px-3 py-1.5 text-[13px] font-semibold", open ? "bg-panel-3 text-fg" : "btn-electric")}>
           {open ? "Fermer" : "Mes indicateurs"}
         </button>

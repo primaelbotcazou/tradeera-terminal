@@ -121,7 +121,7 @@ export function marketRead(it: FeedRaw): MarketRead {
 
 // --- Doublons -------------------------------------------------------------------------------
 
-const STOP = new Set("the a an of to in on for and or with at by from as is are be after over says said trump trump's president us u.s. new amid".split(" "));
+const STOP = new Set("the a an of to in on for and or with at by from as is are be after over says said trump trump's president us u.s. new amid percent pct announces announced imposes imposed sets set used".split(" "));
 const tokens = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)));
 
 export interface FeedGroup { main: FeedRaw; repeats: FeedRaw[] }
@@ -136,7 +136,7 @@ export function groupDuplicates(items: FeedRaw[]): FeedGroup[] {
       if (g.main.kind !== "news" || Math.abs(g.t - t) > 48 * 3600e3) return false;
       let inter = 0;
       for (const w of tk) if (g.tk.has(w)) inter++;
-      return inter / Math.min(tk.size, g.tk.size) >= 0.6;
+      return inter >= 3 && inter / Math.min(tk.size, g.tk.size) >= 0.5;
     }) : undefined;
     if (g) g.repeats.push(it);
     else groups.push({ main: it, repeats: [], tk, t });
@@ -148,11 +148,4 @@ export function groupDuplicates(items: FeedRaw[]): FeedGroup[] {
 
 export function fmtClock(ms: number, tz: "Europe/Paris" | "America/New_York") {
   return new Date(ms).toLocaleTimeString("fr-FR", { timeZone: tz, hour: "2-digit", minute: "2-digit" });
-}
-
-export function untilLabel(ms: number) {
-  const s = Math.round((ms - Date.now()) / 1000);
-  if (s <= 0) return "en cours ou passé";
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-  return h ? `dans ${h} h ${String(m).padStart(2, "0")}` : `dans ${m} min`;
 }

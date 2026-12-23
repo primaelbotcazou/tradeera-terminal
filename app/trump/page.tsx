@@ -13,9 +13,9 @@ import ReactionStrip, { type ReactionRow } from "@/components/widgets/ReactionSt
 import { priceReaction, trumpEvent } from "@/lib/chartEvents";
 import { T } from "@/lib/theme";
 import { TrumpCard, Reaction, type Measure, type TrumpItem } from "@/components/widgets/Trump";
-import { fmtPct, tone, timeAgo } from "@/lib/format";
+import { countdown, fmtPct, tone, timeAgo } from "@/lib/format";
 import {
-  enrichAgenda, dayRisk, groupDuplicates, marketRead, dateIn, fmtClock, untilLabel, EVENT_META,
+  enrichAgenda, dayRisk, groupDuplicates, marketRead, dateIn, fmtClock, EVENT_META,
   type AgendaRaw, type AgendaEvent,
 } from "@/lib/trumpInsights";
 
@@ -58,14 +58,17 @@ export default function TrumpPage() {
   // Chaque événement est rangé à sa date dans le fuseau choisi
   const today = dateIn(tz);
   const dayOf = (e: AgendaEvent) => (e.at != null ? dateIn(tz, e.at) : e.date);
-  const days = [...new Set(agenda.map(dayOf))].sort();
 
   const now = Date.now();
   const nextEvent = agenda.find((e) => e.at != null && e.at > now && (EVENT_META[e.kind].key || e.filmed)) ?? agenda.find((e) => e.at != null && e.at > now);
   const lastPlace = [...agenda].reverse().find((e) => e.at != null && e.at <= now && e.location);
-  const [day, setDay] = useState<string | null>(null);
-  const curDay = day ?? (nextEvent ? dayOf(nextEvent) : days.includes(today) ? today : days.at(-1) ?? today);
-  const dayEvents = agenda.filter((e) => dayOf(e) === curDay && (keyOnly === "all" || EVENT_META[e.kind].key || e.filmed));
+  // Une seule liste : ce qui vient d'abord, puis ce qui est passé, du plus récent au plus ancien
+  const schedule = (() => {
+    const kept = agenda.filter((e) => keyOnly === "all" || EVENT_META[e.kind].key || e.filmed);
+    const isAhead = (e: AgendaEvent) => (e.at != null ? e.at > now : dayOf(e) >= today);
+    const byDay = (list: AgendaEvent[]) => { const m = new Map<string, AgendaEvent[]>(); for (const e of list) m.set(dayOf(e), [...(m.get(dayOf(e)) ?? []), e]); return [...m]; };
+    return { ahead: byDay(kept.filter(isAhead)), past: byDay(kept.filter((e) => !isAhead(e)).reverse()) };
+  })();
   const risk = useMemo(() => dayRisk(agenda, all), [agenda, all]);
 
   // En tête : ce qu'il a dit de plus important pour les marchés depuis 24 h, à défaut la nouvelle la plus forte
@@ -161,11 +164,11 @@ export default function TrumpPage() {
         <div className="grid lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
           <div className="px-5 py-5">
             {!data ? <Skeleton className="h-24" /> : headline ? (
-              <button onClick={() => pick(headline)} className="flex w-full items-center gap-5 text-left">
-                <Ring value={headline.score} size={76} />
+              <button onClick={() => pick(headline)} className="flex w-full items-center gap-4 text-left sm:gap-5">
+                <span className="sm:hidden"><Ring value={headline.score} size={60} /></span><span className="max-sm:hidden"><Ring value={headline.score} size={76} /></span>
                 <span className="min-w-0">
                   <span className="block text-[13px] text-mute">Le plus marquant depuis 24 h, {headline.kind === "post" ? "son post" : headline.source} {timeAgo(headline.date)}</span>
-                  <span className="mt-1 line-clamp-3 text-[20px] font-semibold leading-snug hover:text-accent">{headline.title}</span>
+                  <span className="mt-1 line-clamp-6 text-[17px] font-semibold leading-snug hover:text-accent sm:line-clamp-3 sm:text-[20px]">{headline.title}</span>
                   {measures.out.get(headline.id) && <Reaction m={measures.out.get(headline.id)!} />}
                 </span>
               </button>
@@ -191,7 +194,7 @@ export default function TrumpPage() {
               <dt className="shrink-0 text-[13px] text-mute">Prochaine apparition</dt>
               <dd className="min-w-0 text-right">
                 {!agendaRaw ? <Skeleton className="h-6 w-40" /> : nextEvent?.at ? (
-                  <><span className="text-[17px] font-semibold">{untilLabel(nextEvent.at)}</span><span className="block truncate text-[13px] text-dim" title={nextEvent.details}>{fmtClock(nextEvent.at, "Europe/Paris")} à Paris, {EVENT_META[nextEvent.kind].label.toLowerCase()}</span></>
+                  <><span className="text-[17px] font-semibold">{countdown(new Date(nextEvent.at).toISOString())}</span><span className="block truncate text-[13px] text-dim" title={nextEvent.details}>{fmtClock(nextEvent.at, "Europe/Paris")} à Paris, {EVENT_META[nextEvent.kind].label.toLowerCase()}</span></>
                 ) : <span className="text-dim">Rien d&apos;annoncé</span>}
               </dd>
             </div>
@@ -254,30 +257,41 @@ export default function TrumpPage() {
       {full && themes.length > 0 && (
         <Panel title={`${ins.name} : réaction à ses mots`} subtitle={`Un point par titre récent, placé selon la variation une heure après. Bande grise : une heure ordinaire (${measures.ordinary!.toFixed(2).replace(".", ",")} %).`} bodyClass="pb-4 pt-1">
           <ReactionStrip rows={themes} ordinary={measures.ordinary} selected={sel?.id} onSelect={(id) => { const it = all.find((x) => x.id === id); if (it) setSel(it); }}
-            cols={["Attendu ↑", "Attendu ↓"]} sides={{ hawkish: { color: T.up, label: "Hausse attendue" }, dovish: { color: T.down, label: "Baisse attendue" }, neutral: { color: T.mute, label: "Pas d'effet attendu" } }} />
+            cols={["Hausse attendue", "Baisse attendue"]} sides={{ hawkish: { color: T.up, label: "Hausse attendue" }, dovish: { color: T.down, label: "Baisse attendue" }, neutral: { color: T.mute, label: "Pas d'effet attendu" } }} />
         </Panel>
       )}
 
       {/* Agenda et biais */}
       <div className="desk xl:grid-cols-[minmax(0,1fr)_400px]">
-        <Panel title="Agenda du président" bodyClass=""
+        <Panel title="Agenda du président" className="flex flex-col" bodyClass="relative min-h-0 flex-1"
           right={<>
             <Segmented value={keyOnly} onChange={setKeyOnly} size="xs" options={[{ value: "key", label: "Moments clés" }, { value: "all", label: "Tout" }]} />
             <Segmented value={tz} onChange={setTz} size="xs" options={[{ value: "Europe/Paris", label: "Paris" }, { value: "America/New_York", label: "New York" }]} />
           </>}>
-          <div className="px-5 pb-2"><Segmented scroll size="xs" value={curDay} onChange={setDay} options={days.map((d) => ({ value: d, label: dayLabel(d, today) }))} /></div>
           {aErr ? <div className="p-5"><ErrorState error={aErr} hint="Le reste de la page fonctionne sans l'agenda." /></div> : !agendaRaw ? <Skeleton className="m-5 h-40" /> : (
-            <ol className="fade-b max-h-[400px] overflow-y-auto px-5">
-              {dayEvents.length ? dayEvents.map((e: AgendaEvent) => (
-                <li key={e.id} className={clsx("flex gap-5 border-t border-line py-2.5 first:border-0", e.at != null && e.at < now && "text-mute")}>
-                  <span className="num w-12 shrink-0 font-semibold">{e.at ? fmtClock(e.at, tz) : ""}</span>
-                  <div className="min-w-0">
-                    <p className="leading-snug">{e.details.replace(/^TBD:\s*/, "")}</p>
-                    <p className="text-[13px] text-mute">{[EVENT_META[e.kind].label, e.filmed && "filmé", e.location].filter(Boolean).join(", ")}</p>
-                  </div>
-                </li>
-              )) : <li className="py-4 text-dim">{keyOnly === "key" ? "Aucun moment clé ce jour-là. « Tout » affiche aussi les déplacements." : "Rien de publié ce jour-là."}</li>}
-            </ol>
+            <div className="fade-b max-h-[440px] overflow-y-auto px-5 xl:absolute xl:inset-0 xl:max-h-none">
+              {!schedule.ahead.length && <p className="pb-3 text-dim">Rien d&apos;annoncé pour la suite{keyOnly === "key" ? " parmi les moments clés" : ""}.</p>}
+              {[...schedule.ahead, ...schedule.past].map(([d, list], g) => {
+                const past = g >= schedule.ahead.length;
+                return (
+                  <section key={`${d}${past}`} className={clsx(g > 0 && "mt-3")}>
+                    <h3 className={clsx("border-b border-line-2 pb-1.5 text-[13px] font-semibold", past ? "text-mute" : "text-fg")}>{past && d === today ? "Plus tôt aujourd'hui" : dayLabel(d, today).replace(/^./, (c) => c.toUpperCase())}</h3>
+                    <ol>
+                      {list.map((e) => (
+                        <li key={e.id} className={clsx("flex gap-5 border-t border-line py-2.5 first:border-0", past && "text-mute")}>
+                          <span className="num w-12 shrink-0 font-semibold">{e.at ? fmtClock(e.at, tz) : ""}</span>
+                          <div className="min-w-0 flex-1">
+                            <p className="leading-snug">{e.details.replace(/^TBD:\s*/, "")}</p>
+                            <p className="text-[13px] text-mute">{[EVENT_META[e.kind].label, e.filmed && "filmé", e.location].filter(Boolean).join(", ")}</p>
+                          </div>
+                          {!past && e.at != null && <span className="num shrink-0 text-[13px] text-gold">{countdown(new Date(e.at).toISOString())}</span>}
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                );
+              })}
+            </div>
           )}
         </Panel>
 

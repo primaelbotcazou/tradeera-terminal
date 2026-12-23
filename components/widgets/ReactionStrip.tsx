@@ -8,7 +8,7 @@ export interface ReactionPoint { id: string; date: string; display: string; pct:
 export interface ReactionRow { kind: string; label: string; next?: string; amplitude: number | null; hawk: number | null; dove: number | null; hawkN?: number; doveN?: number; points: ReactionPoint[] }
 
 type Sides = Record<ReactionPoint["side"], { color: string; label: string }>;
-const SIDE: Sides = { hawkish: { color: T.accent, label: "Chiffre pro-dollar" }, dovish: { color: T.gold, label: "Chiffre anti-dollar" }, neutral: { color: T.mute, label: "Inchangé" } };
+const SIDE: Sides = { hawkish: { color: T.accent, label: "Chiffre pro-dollar" }, dovish: { color: "#c58bd6", label: "Chiffre anti-dollar" }, neutral: { color: T.mute, label: "Inchangé" } };
 
 /** Chaque publication est un point, placé selon ce que le prix a fait ce jour-là. La bande grise est une journée ordinaire. */
 export default function ReactionStrip({ rows, ordinary, selected, onSelect, sides = SIDE, cols = ["Pro-dollar", "Anti-dollar"] }: {
@@ -22,7 +22,7 @@ export default function ReactionStrip({ rows, ordinary, selected, onSelect, side
   const step = [2, 1, 0.5, 0.2, 0.1, 0.05, 0.02].find((x) => max / x >= 1.6) ?? 0.01;
   const ticks = Array.from({ length: Math.floor(max / step) * 2 + 1 }, (_, i) => (i - Math.floor(max / step)) * step);
   const both = [rows.some((r) => r.hawk != null), rows.some((r) => r.dove != null)];
-  const grid = clsx("grid grid-cols-[1fr_auto] gap-x-5 items-center px-5", both[0] && both[1] ? "sm:grid-cols-[14.5rem_1fr_5rem_5rem]" : both[0] || both[1] ? "sm:grid-cols-[14.5rem_1fr_5rem]" : "sm:grid-cols-[14.5rem_1fr]");
+  const grid = clsx("grid grid-cols-[1fr_auto] gap-x-5 items-center px-5", both[0] && both[1] ? "sm:grid-cols-[14.5rem_1fr_7rem_7rem]" : both[0] || both[1] ? "sm:grid-cols-[14.5rem_1fr_7rem]" : "sm:grid-cols-[14.5rem_1fr]");
   // Une moyenne qui tient dans la bande ordinaire n'est pas un signal : elle reste grise
   const avg = (v: number | null, n?: number) => (
     <span className={clsx("hidden text-right font-semibold leading-tight sm:block", v == null || Math.abs(v) < (ordinary ?? 0) ? "text-dim" : tone(v))}>{fmtPct(v)}{!!n && <span className="block text-[12px] font-normal text-mute">{n} fois</span>}</span>
@@ -46,6 +46,8 @@ export default function ReactionStrip({ rows, ordinary, selected, onSelect, side
           <div className="min-w-0">
             <p className="truncate leading-snug">{r.label}</p>
             <p className="truncate text-[12.5px] text-mute">{r.amplitude != null ? `${fmtNum(r.amplitude, 2)} % en moyenne` : ""}{r.next ? `, ${r.next}` : ""}</p>
+            {/* Au téléphone, les deux moyennes passent sous le nom */}
+            <p className="text-[12.5px] text-dim sm:hidden">{([[cols[0], r.hawk], [cols[1], r.dove]] as const).filter(([, v]) => v != null).map(([n, v], i) => <span key={n}>{i > 0 && ", "}{n.toLowerCase()} <span className={clsx("font-semibold", Math.abs(v!) < (ordinary ?? 0) ? "text-dim" : tone(v))}>{fmtPct(v)}</span></span>)}</p>
           </div>
           <div className="relative h-9 max-sm:order-last max-sm:col-span-2" onMouseLeave={() => setHot(null)}>
             {ordinary != null && <span className="absolute inset-y-0 rounded-md bg-white/5" style={{ left: at(-ordinary), right: `calc(100% - ${at(ordinary)})` }} />}

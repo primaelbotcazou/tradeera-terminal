@@ -32,7 +32,7 @@ const KIND_RANK = { eco: 2, trump: 1, news: 0 } as const;
 const rank = (e: ChartEvent) => e.impact * 10 + KIND_RANK[e.kind];
 
 export default function PriceChart({
-  candles, events = NO_EVENTS, selectedId, focusId, assetName, height = 420, digits = 2, live, showVolume = true, intraday = false, onEventClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false, onBar, sessions = false, levels = NO_LEVELS, dayUp,
+  candles, events = NO_EVENTS, selectedId, focusId, assetName, height = 420, digits = 2, live, still = false, showVolume = true, intraday = false, onEventClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false, onBar, sessions = false, levels = NO_LEVELS, dayUp,
 }: {
   candles: Candle[];
   /** Publications, actualités et posts à poser sous les bougies ; le détail s'ouvre au survol */
@@ -43,6 +43,8 @@ export default function PriceChart({
   height?: number;
   digits?: number;
   live?: { price: number; time: number } | null;
+  /** Le prix en direct vient d'une cotation relevée, pas d'un flux continu : pas de point qui bat */
+  still?: boolean;
   showVolume?: boolean;
   intraday?: boolean;
   onEventClick?: (e: ChartEvent) => void;
@@ -132,15 +134,20 @@ export default function PriceChart({
         x = lastX == null ? null : lastX + ((e.time - last) / step) * spacing;
       }
       if (x == null || x < 14 || x > width - axisW - 8) continue;
-      // On ne réunit que des événements de même nature : une bulle dit toujours de quoi elle parle
-      const g = out.findLast((k) => k.kind === e.kind);
-      if (g && x - g.x < 16 + 8 * g.items[0].tag.length) { g.items.push(e); g.xs[e.id] = x; g.upcoming &&= e.time * 1000 > Date.now(); }
+      // Une bulle dit toujours de quoi elle parle : on réunit les mêmes annonces, ou celles sorties à la même minute.
+      // Tout le reste s'empile, sauf quand les bougies sont trop serrées ou que rien n'est encore paru.
+      const near = (k: Cluster) => x - k.x < 16 + 8 * k.items[0].tag.length;
+      const crowded = ahead || ts.options().barSpacing < 3;
+      const g = out.findLast((k) => k.kind === e.kind && near(k) && (crowded || k.items[0].tag === e.tag || (intraday && k.items[0].time === e.time)));
+      if (g) { g.items.push(e); g.xs[e.id] = x; g.upcoming &&= e.time * 1000 > Date.now(); }
       else out.push({ id: e.id, kind: e.kind, x, y: null, tip: 0, below: false, items: [e], xs: { [e.id]: x }, upcoming: e.time * 1000 > Date.now() });
     }
     // La bulle se pose au-dessus de la bougie de l'événement principal (en dessous si le haut de l'écran est trop près)
     const spacing = ts.options().barSpacing, reach = Math.ceil(13 / spacing);
     const yOf = (p: number) => main.current?.priceToCoordinate(p) ?? null;
     const placed: Cluster[] = [];
+    // Bas du tracé laissé aux noms des séances
+    const floor = c.paneSize().height - 44 - 24;
     for (const g of out) {
       g.items.sort((a, b) => rank(b) - rank(a) || b.time - a.time);
       g.id = g.items[0].id;
@@ -151,20 +158,21 @@ export default function PriceChart({
       const top = yOf(Math.max(...near.map((b) => b.high))), low = yOf(Math.min(...near.map((b) => b.low)));
       const tipTop = yOf(bars[i].high), tipLow = yOf(bars[i].low);
       if (top == null || low == null || tipTop == null || tipLow == null) continue;
-      g.below = top - 34 < 66 && low + 40 < c.paneSize().height;
+      g.below = top - 34 < 66 && low + 12 < floor;
       g.tip = g.below ? tipLow : tipTop;
-      g.y = g.below ? low + 12 : top - 34;
+      g.y = g.below ? low + 12 : Math.max(30, top - 34);
       // Deux bulles voisines ne se touchent jamais : la seconde s'écarte d'un cran, autant de fois qu'il faut
       const room = (k: Cluster) => (k.items.length > 1 ? 36 : 28);
       for (let n = 0; n < 6; n++) {
         const hit = placed.find((k) => Math.abs(k.x - g.x) < (room(k) + room(g)) / 2 && Math.abs(k.y! - g.y!) < 25);
         if (!hit) break;
         g.y = g.below ? hit.y! + 26 : hit.y! - 26;
+        if (g.below && g.y > floor) { g.below = false; g.tip = tipTop; g.y = Math.max(30, top - 34); }
       }
       placed.push(g);
     }
     setClusters(out);
-  }, [tx, step]);
+  }, [tx, step, intraday]);
 
   // Création du graphique
   useEffect(() => {
@@ -178,7 +186,7 @@ export default function PriceChart({
         vertLine: { color: T.line2, width: 1, style: 0, labelBackgroundColor: T.line2 },
         horzLine: { color: T.line2, width: 1, style: 0, labelBackgroundColor: T.line2 },
       },
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.2, bottom: showVolume ? 0.24 : 0.1 } },
+      rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: 0.2, bottom: showVolume ? 0.24 : 0.1 } },
       timeScale: { borderVisible: false, timeVisible: intraday, secondsVisible: false, rightOffset: 10, barSpacing: 8, minBarSpacing: 0.5, shiftVisibleRangeOnNewBar: true },
       kineticScroll: { mouse: true, touch: true },
       // Déplacement libre : glisser dans le graphique (horizontal et vertical), molette pour zoomer,
@@ -378,8 +386,9 @@ export default function PriceChart({
     : open === under && !hotMark ? [...open.items].sort((a, b) => Math.abs(open.xs[a.id] - hotX!) - Math.abs(open.xs[b.id] - hotX!))
       : focusId && !hotMark && open.items.some((i) => i.id === focusId) ? [...open.items].sort((a, b) => Number(b.id === focusId) - Number(a.id === focusId)) : open.items;
   const openX = open ? open.xs[items[0].id] : 0;
-  // La fiche s'ouvre à gauche de la bougie, à hauteur de la bulle : ce que le prix a fait ensuite reste visible
-  const cardLeft = openX - 20 - cardW >= 8 ? openX - 20 - cardW : openX + 20 + cardW < plotW ? openX + 20 : Math.max(8, plotW - cardW - 8);
+  // La fiche s'ouvre à gauche de la bougie, à hauteur de la bulle ; sans place à gauche, elle va au bord droit.
+  // Dans les deux cas, ce que le prix a fait juste après reste visible
+  const cardLeft = openX - 20 - cardW >= 8 ? openX - 20 - cardW : Math.max(8, plotW - cardW - 8);
   const cardTop = open?.y != null ? Math.max(34, Math.min(open.y - 8, height - frame.axisH - 270)) : null;
 
   return (
@@ -399,7 +408,7 @@ export default function PriceChart({
         </button>
       )}
 
-      {now && live && (
+      {now && live && !still && (
         <span className="pointer-events-none absolute z-[4] h-2 w-2 transition-all duration-200" style={{ left: now.x - 4, top: now.y - 4 }}>
           <span className={clsx("ping-soft absolute inset-0 rounded-full", now.up ? "bg-up" : "bg-down")} />
           <span className={clsx("absolute inset-0 rounded-full ring-2 ring-white/80", now.up ? "bg-up" : "bg-down")} />
@@ -408,8 +417,14 @@ export default function PriceChart({
 
       {/* Bulles posées sur les bougies ; ce qui est à venir attend sur l'axe du temps */}
       <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" style={{ right: frame.axisW }}>
+        {/* Tous les fils d'abord, entre la bulle et la mèche : aucun ne passe devant une bulle */}
+        {clusters.map((k) => k.y != null && (
+          <span key={k.id} className={clsx("absolute w-px", k === open || k === marked ? "bg-fg" : "bg-line-2")} style={{ left: k.x, top: k.below ? k.tip + 2 : k.y + 28, height: Math.max(0, k.below ? k.y - k.tip - 8 : k.tip - k.y - 30) }} />
+        ))}
         {clusters.map((k) => {
           const on = k === open || k === marked, e = k.items[0], more = k.items.length - 1;
+          // Un nombre seul compte des annonces du même nom ; « +2 » en annonce d'autres
+          const count = k.items.some((i) => i.tag !== e.tag) ? `+${more}` : `${k.items.length}`;
           const label = `${e.title}${more ? ` et ${more} autres` : ""}`;
           const act = {
             "aria-label": label, onMouseEnter: () => setHotMark(k.id), onMouseLeave: () => setHotMark(null), onFocus: () => setHotMark(k.id), onBlur: () => setHotMark(null),
@@ -418,8 +433,8 @@ export default function PriceChart({
           if (k.y == null) return (
             <div key={k.id}>
               {(on || e.impact === 3) && <span className={clsx("absolute top-0 w-px", on ? "bg-accent" : "border-l border-dashed border-line-2")} style={{ left: k === open ? openX : k.x, bottom: frame.axisH + 24 }} />}
-              <button {...act} className={clsx("pointer-events-auto absolute flex h-5 -translate-x-1/2 items-center rounded-full px-1.5 text-[11px] font-semibold leading-none ring-1 ring-inset", on ? "z-10 bg-fg text-bg ring-fg" : "bg-bg text-accent ring-electric-2")}
-                style={{ left: k.x, bottom: frame.axisH + 3 }}>{e.tag}{more > 0 && <span className="ml-1 font-normal opacity-75">{k.items.length}</span>}</button>
+              <button {...act} className={clsx("pointer-events-auto absolute flex h-5 -translate-x-1/2 items-center rounded-full px-1.5 text-[11px] font-semibold leading-none ring-1 ring-inset", on ? "z-10 bg-fg text-bg ring-fg" : e.kind === "eco" ? "bg-bg text-accent ring-electric-2" : clsx("ring-transparent", bubbleTone(e.kind, e.impact)))}
+                style={{ left: k.x, bottom: frame.axisH + 3 }}><EventGlyph kind={e.kind} tag={e.tag} />{more > 0 && <span className="ml-1 font-normal opacity-75">{count}</span>}</button>
             </div>
           );
           const color = on ? "bubble-on" : bubbleTone(e.kind, e.impact);
@@ -427,15 +442,13 @@ export default function PriceChart({
           return (
             <div key={k.id}>
               {on && <span className="absolute inset-y-0 w-px bg-accent/50" style={{ left: k === open ? openX : k.x, bottom: frame.axisH }} />}
-              {/* Fil entre la bulle et la mèche */}
-              <span className={clsx("absolute w-px", on ? "bg-fg" : "bg-line-2")} style={{ left: k.x, top: k.below ? k.tip + 2 : k.y + 28, height: Math.max(0, k.below ? k.y - k.tip - 8 : k.tip - k.y - 30) }} />
               <button {...act} className="pointer-events-auto absolute -translate-x-1/2 transition-transform duration-200 hover:scale-115" style={{ left: k.x, top: k.y, zIndex: on ? 10 : undefined }}>
                 {/* Moins d'une heure : la bulle émet une onde */}
                 {fresh && <span className={clsx("ping-soft absolute inset-0 rounded-full opacity-60", color)} />}
                 <span className={clsx("pop relative flex h-[22px] min-w-[22px] items-center justify-center rounded-full text-[11px] font-bold leading-none", (e.kind === "eco" || more > 0) && "px-1.5", color)}>
                 <svg viewBox="0 0 10 6" width="10" height="6" className={clsx("absolute left-1/2 -translate-x-1/2", k.below ? "-top-[5px] rotate-180" : "-bottom-[5px]")} aria-hidden><path d="M0 0h10L5 6z" fill="var(--tip)" /></svg>
                 <EventGlyph kind={e.kind} tag={e.tag} />
-                {more > 0 && <span className="num pl-1 text-[11px]">{k.items.length}</span>}
+                {more > 0 && <span className="num pl-1 text-[11px]">{count}</span>}
                 </span>
               </button>
             </div>

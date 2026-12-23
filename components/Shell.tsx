@@ -24,7 +24,7 @@ const GROUPS: { title: string; items: { href: string; label: string; short?: str
   ] },
   { title: "Positionnement", items: [
     { href: "/cot", label: "COT Positioning", short: "COT", code: "COT" },
-    { href: "/options", label: "Options Flow", code: "OPT" },
+    { href: "/options", label: "Options Flow", short: "Options", code: "OPT" },
   ] },
   { title: "Actualité", items: [
     { href: "/macro", label: "Macro Pulse", short: "Macro", code: "MAC" },
@@ -82,8 +82,8 @@ function NextRelease({ href }: { href: string }) {
   const soon = new Date(next.date).getTime() - now < 5 * 60e3;
   return (
     <Link href={href} className="num hidden min-w-0 items-baseline gap-2 text-[13px] text-dim hover:text-fg md:flex" title={next.forecast ? `Prévu ${next.forecast}` : undefined}>
-      <span className="truncate">{next.title} ({next.currency}){others > 0 && ` et ${others} autre${others > 1 ? "s" : ""}`}</span>
-      <span className={clsx("whitespace-nowrap font-semibold", soon ? "text-down" : "text-gold")}>{countdown(next.date)}</span>
+      <span className="truncate">{next.title} ({next.currency}){others > 0 && <span className="max-2xl:hidden">{` et ${others} autre${others > 1 ? "s" : ""}`}</span>}</span>
+      <span className={clsx("whitespace-nowrap font-semibold", "text-gold", soon && "animate-pulse")}>{countdown(next.date)}</span>
     </Link>
   );
 }

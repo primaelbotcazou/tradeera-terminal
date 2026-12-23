@@ -43,9 +43,8 @@ const dayTick = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slic
 
 const GROUPS = ["Tous", "Devises", "Métaux", "Énergie", "Indices", "Taux", "Crypto", "Agricoles"] as const;
 
-function signalTone(s: string) {
-  return s.startsWith("Extrême long") || s === "Haussier" ? "up" : s.startsWith("Extrême short") || s === "Baissier" ? "down" : "neutral";
-}
+/** Place sur trois ans : un constat, sans vert ni rouge. Seuls les extrêmes ressortent. */
+const placeTone = (s: string) => (s.startsWith("Extrême") ? "font-semibold text-fg" : s === "Milieu" ? "text-mute" : "text-dim");
 
 /** Date d'un rapport : « mercredi 16 décembre » */
 const reportDay = (d: string) => new Date(d).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
@@ -119,7 +118,7 @@ export default function CotPage() {
                     <th className="hidden text-right min-[1700px]:table-cell">Acheteurs</th>
                     <th className="text-right sm:w-40 sm:text-left"><span className="hidden sm:inline">COT </span>Index</th>
                     <th className="hidden text-right sm:table-cell" title="COT Index 3 ans des fonds, rapport détaillé">Fonds</th>
-                    <th>Signal</th>
+                    <th className="!pr-5">Place<span className="hidden sm:inline"> sur 3 ans</span></th>
                     <th className="hidden text-right min-[1500px]:table-cell">Sur un an</th>
                   </tr>
                 </thead>
@@ -137,7 +136,7 @@ export default function CotPage() {
                         </div>
                       </td>
                       <td className="hidden text-right text-dim sm:table-cell">{r.fundIndex == null ? "n.d." : Math.round(r.fundIndex)}</td>
-                      <td>{r.signal === "Neutre" ? <span className="text-mute">Neutre</span> : <Badge tone={signalTone(r.signal)}>{r.signal}</Badge>}</td>
+                      <td className={clsx("whitespace-nowrap !pr-5", placeTone(r.signal))}>{r.signal}</td>
                       <td className="hidden text-right min-[1500px]:table-cell"><Sparkline data={r.spark} width={84} height={20} color="var(--color-dim)" /></td>
                     </tr>
                   ))}
@@ -164,13 +163,13 @@ function read(r: Row) {
   const has = (k: string) => r.alerts?.some((a) => a.kind === k);
   const idx = Math.round(r.cotIndex), weeks = Math.abs(r.streak), who = r.detail?.[0].name ?? "Fonds";
   const facts: string[] = [];
-  if (idx >= 90) facts.push(`Achat extrême, index ${idx}`);
-  if (idx <= 10) facts.push(`Vente extrême, index ${idx}`);
+  if (idx >= 90) facts.push(`Au plus haut de 3 ans, index ${idx}`);
+  if (idx <= 10) facts.push(`Au plus bas de 3 ans, index ${idx}`);
   if (has("funds")) facts.push(`${who} au plus ${r.fundIndex! >= 95 ? "acheteur" : "vendeur"} de 3 ans`);
   if (has("flip")) facts.push(`${facts.length ? "p" : "P"}assage net ${r.latest.specNet > 0 ? "acheteur" : "vendeur"}`);
   if (has("flow")) facts.push(`${r.weekChange > 0 ? "Achats" : "Ventes"} inhabituels, ${fmtSigned(r.weekChange)}`.replace("Ventes inhabituels", "Ventes inhabituelles"));
   if (has("streak")) facts.push(`${weeks}e semaine ${r.streak > 0 ? "d'achats" : "de ventes"}`);
-  if (!facts.length) facts.push(`${idx >= 50 ? "Acheteurs" : "Vendeurs"}, index ${idx}`);
+  if (!facts.length) facts.push(`${idx >= 60 ? "Haut de fourchette" : idx <= 40 ? "Bas de fourchette" : "Milieu de fourchette"}, index ${idx}`);
   const opposed = has("divergence");
   const side = idx >= 90 || (opposed && r.commIndex <= 20) ? "down" : idx <= 10 || (opposed && r.commIndex >= 80) ? "up" : "neutral";
   // Une position tendue dont les commerciaux prennent le contre-pied passe avant tout le reste
@@ -286,7 +285,7 @@ function CotDetail({ id }: { id: string }) {
     <section className="flex flex-col">
       <header className="flex flex-wrap items-baseline gap-x-4 px-5 pt-4">
         <h2 className="text-[24px] font-semibold leading-tight">{data.market.name}</h2>
-        <Badge tone={signalTone(data.signal)} className="!text-[15px]">{data.signal}</Badge>
+        <p className="text-[15px] text-dim"><span className={placeTone(data.signal)}>{data.signal}</span> de sa fourchette de 3 ans</p>
       </header>
       <div className="grid grid-cols-3 gap-4 px-5 sm:gap-6 pb-3 pt-4">
         <Meter compact value={data.cotIndex} min={0} max={100} label="Spéculateurs" />
@@ -395,8 +394,8 @@ function Brief({ data, onSelect }: { data: Row[]; onSelect: (id: string) => void
     const fx = data.filter((r) => r.market.group === "Devises" && !["DXY", "MXN"].includes(r.market.id));
     if (fx.length) {
       const longs = fx.filter((r) => (r.fundIndex ?? r.cotIndex) > 50).length;
-      const up = longs < fx.length / 2, down = longs > fx.length / 2;
-      out.push({ id: data.some((r) => r.market.id === "DXY") ? "DXY" : undefined, tone: up ? "up" : down ? "down" : "neutral", label: "Dollar vu par les fonds", name: up ? "Biais haussier" : down ? "Biais baissier" : "Neutre", note: `Acheteurs sur ${longs} autre${longs > 1 ? "s" : ""} devise${longs > 1 ? "s" : ""} sur ${fx.length}` });
+      const up = longs < fx.length / 2, down = longs > fx.length / 2, n = up ? fx.length - longs : longs;
+      out.push({ id: data.some((r) => r.market.id === "DXY") ? "DXY" : undefined, tone: up ? "up" : down ? "down" : "neutral", label: "Dollar vu par les fonds", name: up ? "Biais haussier" : down ? "Biais baissier" : "Neutre", note: `${up ? "Vendeurs" : "Acheteurs"} de ${n} devise${n > 1 ? "s" : ""} sur ${fx.length}` });
     }
     return out;
   }, [data]);
@@ -404,7 +403,7 @@ function Brief({ data, onSelect }: { data: Row[]; onSelect: (id: string) => void
     <ul className="-mx-3 mt-3 grid grid-cols-2 gap-y-3 lg:grid-cols-4">
       {items.map((it) => (
         <li key={it.label}>
-          <button disabled={!it.id} onClick={() => it.id && onSelect(it.id)} className="h-full w-full rounded-lg px-3 py-1.5 text-left transition-colors enabled:hover:bg-panel-2">
+          <button disabled={!it.id} onClick={() => it.id && onSelect(it.id)} className="flex h-full w-full flex-col items-start rounded-lg px-3 py-1.5 text-left transition-colors enabled:hover:bg-panel-2">
             <span className="block text-[13px] text-mute">{it.label}</span>
             <span className="mt-1 block text-[20px] font-semibold leading-tight sm:text-[22px]">{it.name}</span>
             <span className={clsx("num mt-1 block text-[14px] leading-snug", it.tone === "up" ? "text-up" : it.tone === "down" ? "text-down" : "text-dim")}>{it.note}</span>

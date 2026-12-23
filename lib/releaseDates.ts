@@ -32,3 +32,40 @@ export function releaseTtl(normal: number, hot: number, now = new Date()) {
   const day = now.toISOString().slice(0, 10), h = now.getUTCHours() + now.getUTCMinutes() / 60;
   return h >= 12.5 && h < 17 && Object.values(TABLE).some((m) => [...m.values()].includes(day)) ? hot : normal;
 }
+
+// Décisions de politique monétaire 2027, relevées sur les calendriers officiels : Fed (communiqué du 12 novembre 2026,
+// pas de décision à la réunion d'octobre, consacrée à la stratégie), BCE, Banque d'Angleterre, Banque du Japon.
+const FED = "2027-01-27 2027-03-17 2027-04-28 2027-06-09 2027-07-28 2027-09-15 2027-11-17";
+const ECB = "2027-02-04 2027-03-18 2027-04-29 2027-06-10 2027-07-22 2027-09-09 2027-10-28 2027-12-16";
+const BOE = "2027-02-04 2027-03-18 2027-04-29 2027-06-17 2027-07-29 2027-09-16 2027-11-04 2027-12-16";
+const BOJ = "2027-01-22 2027-03-18 2027-04-28 2027-06-11 2027-07-22 2027-09-22 2027-10-29 2027-12-17";
+
+/** Heure locale d'une place, en date ISO (heure d'été comprise) */
+function zoned(day: string, hh: number, mm: number, timeZone: string) {
+  const guess = Date.parse(`${day}T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:00Z`);
+  const local = Date.parse(`${new Date(guess).toLocaleString("sv-SE", { timeZone }).replace(" ", "T")}Z`);
+  return new Date(guess - (local - guess)).toISOString();
+}
+
+export interface OfficialDate { title: string; currency: string; date: string; kind?: string }
+
+const NY = "America/New_York";
+const dates = (s: string) => s.split(" ");
+const OFFICIAL: OfficialDate[] = [
+  ...[...TABLE.CPI.values()].map((d) => ({ title: "CPI y/y", currency: "USD", date: zoned(d, 8, 30, NY), kind: "CPI" })),
+  ...[...TABLE.NFP.values()].flatMap((d) => [
+    { title: "Non-Farm Employment Change", currency: "USD", date: zoned(d, 8, 30, NY), kind: "NFP" },
+    { title: "Unemployment Rate", currency: "USD", date: zoned(d, 8, 30, NY), kind: "UNRATE" },
+  ]),
+  ...[...TABLE.PCE.values()].map((d) => ({ title: "Core PCE Price Index y/y", currency: "USD", date: zoned(d, 8, 30, NY), kind: "PCE" })),
+  ...[...TABLE.GDP.values()].map((d) => ({ title: "Advance GDP q/q", currency: "USD", date: zoned(d, 8, 30, NY), kind: "GDP" })),
+  ...dates(FED).map((d) => ({ title: "Federal Funds Rate", currency: "USD", date: zoned(d, 14, 0, NY), kind: "FED" })),
+  ...dates(ECB).map((d) => ({ title: "Main Refinancing Rate", currency: "EUR", date: zoned(d, 14, 15, "Europe/Berlin") })),
+  ...dates(BOE).map((d) => ({ title: "Official Bank Rate", currency: "GBP", date: zoned(d, 12, 0, "Europe/London") })),
+  // Pas d'heure fixe : la décision tombe en général vers midi à Tokyo
+  ...dates(BOJ).map((d) => ({ title: "BOJ Policy Rate, heure indicative", currency: "JPY", date: zoned(d, 12, 0, "Asia/Tokyo") })),
+];
+
+/** Grands rendez-vous dont la date est déjà officielle, entre deux instants */
+export const officialBetween = (from: number, to: number) =>
+  OFFICIAL.filter((o) => { const t = Date.parse(o.date); return t > from && t <= to; }).sort((a, b) => a.date.localeCompare(b.date));

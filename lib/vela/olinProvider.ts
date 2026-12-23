@@ -40,6 +40,13 @@ export function toMinutes(tf: string): number | null {
 type Raw = { candles: { time: number; open: number; high: number; low: number; close: number; volume: number }[]; gmtoffset?: number; currency?: string };
 const memo = new Map<string, { at: number; p: Promise<OHLCV[]> }>();
 
+let quotes: { at: number; p: Promise<{ id: string; price: number }[]> } | null = null;
+/** Dernier prix de la liste de marchés, relu au plus toutes les 5 secondes */
+async function quoteOf(id: string): Promise<number | undefined> {
+  if (!quotes || Date.now() - quotes.at > 5000) quotes = { at: Date.now(), p: fetch(`${base}/api/quotes`, { signal: AbortSignal.timeout(4000) }).then((r) => (r.ok ? r.json() : [])).catch(() => []) };
+  return (await quotes.p).find((q) => q.id === id)?.price;
+}
+
 async function load(id: string, src: (typeof SOURCES)[number]): Promise<OHLCV[]> {
   const key = `${id}:${src.iv}`;
   const ttl = src.min < 60 ? 15_000 : src.min < 1440 ? 60_000 : 300_000;
@@ -63,6 +70,12 @@ async function load(id: string, src: (typeof SOURCES)[number]): Promise<OHLCV[]>
         });
         bars.sort((a, b) => a.time - b.time);
         if (!bars.length) throw new Error("Aucune donnée");
+        // La dernière bougie suit la cotation de la liste de marchés : un seul prix à l'écran
+        const price = await quoteOf(id);
+        if (price) {
+          const b = bars[bars.length - 1];
+          b.close = price; b.high = Math.max(b.high, price); b.low = Math.min(b.low, price);
+        }
         return bars.filter((b, i) => i === 0 || b.time !== bars[i - 1].time);
       } catch (e) {
         last = e;

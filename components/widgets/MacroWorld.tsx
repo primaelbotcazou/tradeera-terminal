@@ -22,7 +22,7 @@ const THEMES: { key: Theme; label: string }[] = [
   { key: "inflation", label: "Inflation" },
   { key: "employment", label: "Emploi" },
   { key: "growth", label: "Croissance" },
-  { key: "policy", label: "Politique" },
+  { key: "policy", label: "Banque centrale" },
 ];
 
 const MAJORS = ["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD"];
@@ -47,9 +47,10 @@ function Cell({ i, digits = 1, className }: { i: Indicator | null; digits?: numb
 const signed = (v: number) => `${Math.round(v) > 0 ? "+" : ""}${fmtNum(v, 0)}`;
 
 function ScoreCell({ v }: { v: number | null }) {
+  // Un fond opaque sous la couleur : la teinte de la ligne choisie ne change pas la lecture de la note
   return (
-    <td className="!p-[3px]">
-      <span className={clsx("block rounded-md py-2 text-center font-semibold xl:py-[14px]", v == null && "text-mute")} style={v == null ? undefined : { background: heatColor(v, 100) }}>{v == null ? "n.d." : signed(v)}</span>
+    <td className="!p-[3px] last:!pr-5 max-sm:last:!pr-3">
+      <span className={clsx("block rounded-md py-2 text-center font-semibold xl:py-[14px]", v == null && "text-mute")} style={{ background: v == null ? "#131632" : `linear-gradient(${heatColor(v, 100)}, ${heatColor(v, 100)}), #131632` }}>{v == null ? "n.d." : signed(v)}</span>
     </td>
   );
 }
@@ -133,20 +134,22 @@ function Matrix({ countries, sel, onSelect }: { countries: Country[]; sel: strin
   );
 }
 
-interface CotRow { market: { id: string }; cotIndex: number }
+interface CotRow { market: { id: string }; cotIndex: number; fundIndex: number | null }
 interface Release { id: string; title: string; currency: string; date: string; impact: string; forecast: string }
 
 /** Trois regards sur la même devise : les chiffres du pays, les positions des fonds et le prix de la semaine */
-function Signals({ c, cot, week }: { c: Country; cot?: number; week?: number }) {
+function Signals({ c, row, week }: { c: Country; row?: CotRow; week?: number }) {
+  // Les fonds du rapport détaillé ; à défaut, l'ensemble des spéculateurs, sous leur vrai nom
+  const cot = row?.fundIndex ?? row?.cotIndex;
   const rows = [
     { name: "Chiffres du pays", v: c.scores.total, text: signed(c.scores.total), s: side(c.scores.total, 12) },
-    { name: "Position des fonds", v: cot == null ? null : (cot - 50) * 2, text: cot == null ? "n.d." : `${Math.round(cot)}/100`, s: side(cot == null ? null : cot - 50, 10) },
+    { name: row && row.fundIndex == null ? "Position des spéculateurs" : "Position des fonds", v: cot == null ? null : (cot - 50) * 2, text: cot == null ? "n.d." : `${Math.round(cot)}/100`, s: side(cot == null ? null : cot - 50, 10) },
     { name: "Prix cette semaine", v: week == null ? null : Math.max(-100, Math.min(100, week * 50)), text: week == null ? "n.d." : fmtPct(week), s: side(week, 0.15) },
   ];
   const up = rows.filter((r) => r.s > 0).length, down = rows.filter((r) => r.s < 0).length;
   const verdict = up === 3 ? { t: "Les trois signaux soutiennent la devise.", c: "text-up" }
     : down === 3 ? { t: "Les trois signaux pèsent sur la devise.", c: "text-down" }
-    : up && down ? { t: "Les signaux se contredisent.", c: "text-gold" }
+    : up && down ? { t: "Les signaux se contredisent.", c: "text-fg" }
     : up === 2 ? { t: "Deux signaux sur trois soutiennent la devise.", c: "text-up" }
     : down === 2 ? { t: "Deux signaux sur trois pèsent sur la devise.", c: "text-down" }
     : { t: "Pas de tendance nette.", c: "text-dim" };
@@ -171,8 +174,6 @@ export default function MacroWorld() {
   const ranked = useMemo(() => (data ? [...data.countries].sort((a, b) => b.scores.total - a.scores.total) : []), [data]);
   const c = ranked.find((x) => x.id === sel) ?? ranked[0];
   const majors = data ? MAJORS.map((p) => data.pairs.find((x) => x.pair === p)).filter(Boolean) as Pair[] : [];
-  const top = ranked[0], low = ranked.at(-1);
-  const wide = data ? [...data.pairs].sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))[0] : undefined;
   const next = c && (cal ?? []).filter((e) => e.currency === c.ccy && (e.impact === "High" || e.impact === "Medium") && new Date(e.date).getTime() > Date.now()).slice(0, 2);
 
   if (error && !data) return <div className="desk"><section className="p-5"><ErrorState error={error} /></section></div>;
@@ -183,32 +184,39 @@ export default function MacroWorld() {
         <Panel title="Quelle devise a les meilleurs chiffres ?" subtitle="Inflation, emploi, croissance et banque centrale réunis en un score. Choisis une devise pour la détailler.">
           {!data ? <Skeleton className="h-44" /> : <Ranking countries={data.countries} sel={c?.id ?? ""} onSelect={setSel} />}
         </Panel>
-        <section className="grid content-center gap-4 px-5 py-5">
-          {!top || !low ? <Skeleton className="h-36" /> : (
-            <>
-              <button onClick={() => setSel(top.id)} className="flex items-baseline justify-between gap-3 text-left hover:text-accent"><span><span className="block text-[13px] text-mute">La mieux soutenue</span><span className="text-[17px] font-semibold">{top.name}</span></span><span className="num text-[26px] font-semibold leading-none text-up">{top.ccy} {signed(top.scores.total)}</span></button>
-              <button onClick={() => setSel(low.id)} className="flex items-baseline justify-between gap-3 text-left hover:text-accent"><span><span className="block text-[13px] text-mute">La plus fragile</span><span className="text-[17px] font-semibold">{low.name}</span></span><span className="num text-[26px] font-semibold leading-none text-down">{low.ccy} {signed(low.scores.total)}</span></button>
-              {wide && <p className="border-t border-line pt-3 text-[13px] text-dim">Plus grand écart suivi : <span className="font-semibold text-fg">{wide.base}/{wide.quote}</span>, {signed(wide.diff)}. Les chiffres jouent pour {wide.diff > 0 ? wide.base : wide.quote}.</p>}
-            </>
+        <Panel title="Paires majeures" subtitle="Ce que disent les chiffres, pas un signal d'achat">
+          {!data ? <Skeleton className="h-40" /> : (
+            <ul className="num">
+              {majors.map((p) => (
+                <li key={p.pair} className="grid grid-cols-[4.2rem_1fr_2.4rem_4.2rem] items-center gap-3 border-t border-line py-[7px] text-[14px] first:border-0">
+                  <span className="font-medium">{p.base}/{p.quote}</span><CenterBar value={p.diff} />
+                  <span className="text-right font-semibold">{signed(p.diff)}</span>
+                  <Badge tone={p.bias === "Haussier" ? "up" : p.bias === "Baissier" ? "down" : "neutral"} className="justify-end">{p.bias}</Badge>
+                </li>
+              ))}
+            </ul>
           )}
-        </section>
+        </Panel>
       </div>
 
       <div className="desk xl:grid-cols-[minmax(0,1fr)_340px]">
         <Panel title="Le détail par pays" subtitle="De −100 à +100. Au-dessus de zéro, les chiffres poussent la banque centrale à garder des taux élevés, ce qui soutient la devise." bodyClass="overflow-x-auto pt-1">
           {!data ? <Skeleton className="m-5 h-[360px]" /> : (
             <>
-              <table className="data min-w-[760px]">
-                <thead className="text-left"><tr>
-                  <th>Pays</th><th className="text-right">Total</th><th className="text-right">Inflation</th><th className="text-right">Chômage</th><th className="text-right">PIB trimestre</th><th className="text-right">Taux directeur</th><th className="hidden text-right 2xl:table-cell">Taux 10 ans</th>
-                  {THEMES.map((t) => <th key={t.key} className="w-[84px] !px-1 text-center">{t.label}</th>)}
-                </tr></thead>
+              <table className="data sm:min-w-[760px]">
+                <thead className="text-left">
+                  <tr className="max-sm:hidden [&>th]:!pb-0 [&>th]:!text-dim"><th colSpan={2} /><th colSpan={4} className="text-center 2xl:hidden">Les chiffres</th><th colSpan={5} className="hidden text-center 2xl:table-cell">Les chiffres</th><th colSpan={4} className="text-center">La note, de −100 à +100</th></tr>
+                  <tr>
+                    <th>Pays</th><th className="text-right">Total</th>{["Inflation", "Chômage", "PIB trimestre", "Taux directeur"].map((t) => <th key={t} className="text-right max-sm:hidden">{t}</th>)}<th className="hidden text-right 2xl:table-cell">Taux 10 ans</th>
+                    {THEMES.map((t) => <th key={t.key} className="w-[88px] whitespace-normal !px-1 text-center leading-tight last:!pr-5 max-sm:w-auto max-sm:last:!pr-3"><span className="max-sm:hidden">{t.label}</span><span className="sm:hidden">{{ inflation: "Infl.", employment: "Emploi", growth: "Crois.", policy: "Taux" }[t.key]}</span></th>)}
+                  </tr>
+                </thead>
                 <tbody>
                   {ranked.map((x) => (
                     <tr key={x.id} onClick={() => setSel(x.id)} className={clsx("cursor-pointer transition-colors", c?.id === x.id ? "bg-electric/40" : "hover:bg-white/4")}>
-                      <td className="whitespace-nowrap !py-2"><span className="font-medium">{x.name}</span> <span className="text-mute">{x.ccy}</span></td>
+                      <td className="whitespace-nowrap !py-2"><span className="font-medium max-sm:hidden">{x.name}</span> <span className="text-mute max-sm:font-medium max-sm:text-fg">{x.ccy}</span></td>
                       <td className={clsx("text-right text-[18px] font-semibold", SIDE_TEXT[side(x.scores.total, 12)])}>{signed(x.scores.total)}</td>
-                      <Cell i={x.inflation} /><Cell i={x.unemployment} /><Cell i={x.growth} digits={2} /><Cell i={x.rate} digits={2} /><Cell i={x.yield10} digits={2} className="hidden 2xl:table-cell" />
+                      <Cell i={x.inflation} className="max-sm:hidden" /><Cell i={x.unemployment} className="max-sm:hidden" /><Cell i={x.growth} digits={2} className="max-sm:hidden" /><Cell i={x.rate} digits={2} className="max-sm:hidden" /><Cell i={x.yield10} digits={2} className="hidden 2xl:table-cell" />
                       {THEMES.map((t) => <ScoreCell key={t.key} v={x.scores[t.key]} />)}
                     </tr>
                   ))}
@@ -229,7 +237,7 @@ export default function MacroWorld() {
               <p className="text-[13px] text-mute">{c.bank}</p>
               <div className="mt-4"><Meter value={c.scores.total} label="Score des chiffres" sub={c.label} /></div>
               <div className="mt-5 border-t border-line pt-4">
-                <Signals c={c} cot={cot?.find((x) => x.market.id === (c.ccy === "USD" ? "DXY" : c.ccy))?.cotIndex} week={heat?.strength?.w1?.find((x) => x.ccy === c.ccy)?.value} />
+                <Signals c={c} row={cot?.find((x) => x.market.id === (c.ccy === "USD" ? "DXY" : c.ccy))} week={heat?.strength?.w1?.find((x) => x.ccy === c.ccy)?.value} />
               </div>
               <dl className="num mt-4">
                 {([["Inflation", c.inflation], ["Chômage", c.unemployment], ["Taux directeur", c.rate]] as const).map(([n, i]) => (
@@ -249,22 +257,9 @@ export default function MacroWorld() {
         </section>
       </div>
 
-      <div className="desk lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+      <div className="desk">
         <Panel title="Chaque devise contre les autres">
           {!data ? <Skeleton className="h-64" /> : <Matrix countries={ranked} sel={c?.id ?? ""} onSelect={setSel} />}
-        </Panel>
-        <Panel title="Paires majeures" subtitle="Biais des chiffres seulement, pas un signal d'achat ou de vente">
-          {!data ? <Skeleton className="h-40" /> : (
-            <ul className="num">
-              {majors.map((p) => (
-                <li key={p.pair} className="grid grid-cols-[4.6rem_1fr_2.5rem_4.6rem] items-center gap-3 border-t border-line py-[9px] first:border-0">
-                  <span className="font-medium">{p.base}/{p.quote}</span><CenterBar value={p.diff} />
-                  <span className="text-right font-semibold">{signed(p.diff)}</span>
-                  <Badge tone={p.bias === "Haussier" ? "up" : p.bias === "Baissier" ? "down" : "neutral"} className="justify-end">{p.bias}</Badge>
-                </li>
-              ))}
-            </ul>
-          )}
         </Panel>
       </div>
     </div>

@@ -94,7 +94,8 @@ export interface CotSummary {
   cotIndex26: number; // idem sur 26 semaines
   commIndex: number; // COT index des commerciaux (3 ans)
   longPct: number; // % de positions longues chez les spéculateurs
-  signal: "Extrême long" | "Extrême short" | "Haussier" | "Baissier" | "Neutre";
+  /** Place des spéculateurs dans leur fourchette de trois ans : un constat, pas un sens de marché */
+  signal: "Extrême haut" | "Haut" | "Milieu" | "Bas" | "Extrême bas";
   alerts: CotAlert[]; // signaux remarquables de la semaine
   weekZ: number; // variation hebdo en écarts-types (sur 3 ans)
   report: ReportKind | null; // rapport détaillé disponible
@@ -194,7 +195,7 @@ export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | 
   const commIndex = rangeIndex(h3.map((h) => h.commNet), latest.commNet);
   const longPct = (latest.specLong / Math.max(1, latest.specLong + latest.specShort)) * 100;
   const signal: CotSummary["signal"] =
-    cotIndex >= 90 ? "Extrême long" : cotIndex <= 10 ? "Extrême short" : cotIndex >= 60 ? "Haussier" : cotIndex <= 40 ? "Baissier" : "Neutre";
+    cotIndex >= 90 ? "Extrême haut" : cotIndex <= 10 ? "Extrême bas" : cotIndex >= 60 ? "Haut" : cotIndex <= 40 ? "Bas" : "Milieu";
   const weekChange = prev ? latest.specNet - prev.specNet : 0;
   // Variation hebdo rapportée à la volatilité habituelle des variations (écart-type sur 3 ans)
   const weekNets = since(steps, YEARS_3).map((h) => h.specNet);

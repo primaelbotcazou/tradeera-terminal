@@ -34,14 +34,14 @@ export default function CotMap({ rows, sel, onSelect }: { rows?: MapRow[]; sel: 
         <div onMouseLeave={() => setHot(null)}>
           {list.map((r, i) => (
             <button key={r.market.id} onClick={() => onSelect(r.market.id)}
-              className={clsx("num grid w-full grid-cols-[7.5rem_1fr_1.8rem] items-center gap-3 text-left text-[13px] sm:grid-cols-[9.5rem_1fr_2rem]", i > 0 && list[i - 1].market.group !== r.market.group && "mt-2.5")}>
+              className={clsx("num grid w-full grid-cols-[7.5rem_1fr_1.8rem] items-center gap-3 text-left text-[13px] max-sm:h-7 sm:grid-cols-[9.5rem_1fr_2rem]", i > 0 && list[i - 1].market.group !== r.market.group && "mt-2.5")}>
               <span className={clsx("truncate", sel === r.market.id ? "font-semibold text-accent" : "text-dim")}>{r.market.name}</span>
-              <span className="reveal flex h-[19px] gap-[2px] py-px" style={{ animationDelay: `${i * 25}ms` }}>
+              <span className="reveal flex h-[19px] max-sm:h-6 gap-[2px] py-px" style={{ animationDelay: `${i * 25}ms` }}>
                 {r.trail!.map((v, k) => (
                   <span key={k} onMouseEnter={() => setHot({ id: r.market.id, k })} className={clsx("min-w-0 flex-1 rounded-[3px]", k < r.trail!.length - 26 && "max-sm:hidden", hot?.id === r.market.id && hot.k === k && "outline outline-1 outline-fg")} style={{ background: color(v) }} />
                 ))}
               </span>
-              <span className={clsx("text-right font-semibold", r.cotIndex >= 90 ? "text-up" : r.cotIndex <= 10 ? "text-down" : "text-dim")}>{Math.round(r.cotIndex)}</span>
+              <span className={clsx("text-right font-semibold", r.cotIndex >= 90 || r.cotIndex <= 10 ? "text-fg" : "text-dim")}>{Math.round(r.cotIndex)}</span>
             </button>
           ))}
           {[months, late].map((row, n) => (

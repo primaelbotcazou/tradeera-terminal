@@ -11,6 +11,8 @@ export interface CalEvent {
   forecast: string;
   previous: string;
   actual?: string;
+  /** Date officielle ajoutée au-delà du flux : pas encore de prévision */
+  official?: boolean;
 }
 
 interface FFRow { title: string; country: string; date: string; impact: CalEvent["impact"]; forecast: string; previous: string; actual?: string }

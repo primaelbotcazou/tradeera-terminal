@@ -14,7 +14,7 @@ export interface ChartEvent {
   /** 3 = fort, 2 = moyen, 1 = faible */
   impact: 1 | 2 | 3;
   title: string;
-  /** Deux lettres affichées sur le graphique */
+  /** Quelques lettres affichées dans la bulle */
   tag: string;
   /** Devise ou média */
   origin: string;
@@ -42,6 +42,8 @@ const NEWS_TAGS: Record<string, string[]> = {
   XAUUSD: ["GOLD"], XAGUSD: ["GOLD"], WTI: ["OIL"], USDCAD: ["OIL"], SPX: ["STOCKS"], NDX: ["STOCKS"], DJI: ["STOCKS"], VIX: ["STOCKS"],
   DAX: ["STOCKS"], CAC: ["STOCKS"], BTCUSD: ["CRYPTO"], ETHUSD: ["CRYPTO"],
 };
+/** Nom court des indicateurs suivis, écrit dans la bulle */
+export const KIND_TAG: Record<string, string> = { CPI: "CPI", NFP: "NFP", UNRATE: "Chômage", PCE: "PCE", GDP: "PIB", FED: "Fed" };
 const TAG: Record<string, string> = { USD: "US", EUR: "EU", GBP: "UK", JPY: "JP", CHF: "CH", CAD: "CA", AUD: "AU", NZD: "NZ", CNY: "CN" };
 
 /** hh:mm à New York ce jour-là, en secondes UTC (heure d'été comprise). */
@@ -55,12 +57,12 @@ const READING = { hawkish: { text: "Soutient le dollar", tone: "up" }, dovish: {
 
 export const releaseEvent = (r: MacroRelease): ChartEvent => ({
   id: `${r.kind}|${r.date}`, time: r.kind === "FED" ? nyTime(r.date, 14, 0) : nyTime(r.date, 8, 30),
-  kind: "eco", impact: 3, title: r.label, tag: "US", origin: "USD", actual: r.display, previous: r.prevDisplay, reading: READING[r.tone], estimated: r.estimatedDate,
+  kind: "eco", impact: 3, title: r.label, tag: KIND_TAG[r.kind] ?? "US", origin: "USD", actual: r.display, previous: r.prevDisplay, reading: READING[r.tone], estimated: r.estimatedDate,
 });
 
 export const calendarEvent = (e: CalEvent): ChartEvent => ({
   id: `cal-${e.id}`, time: Math.floor(new Date(e.date).getTime() / 1000), kind: "eco", impact: e.impact === "High" ? 3 : e.impact === "Medium" ? 2 : 1,
-  title: e.title, tag: TAG[e.currency] ?? e.currency.slice(0, 2), origin: e.currency, actual: e.actual, forecast: e.forecast, previous: e.previous,
+  title: e.title, tag: KIND_TAG[kindOf(e) ?? ""] ?? TAG[e.currency] ?? e.currency.slice(0, 2), origin: e.currency, actual: e.actual, forecast: e.forecast, previous: e.previous,
 });
 
 export const trumpEvent = (i: TrumpItem): ChartEvent => ({

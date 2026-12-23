@@ -3,8 +3,8 @@ import { useMemo, useState } from "react";
 import clsx from "clsx";
 import { T, alpha } from "@/lib/theme";
 import { useApi } from "@/lib/useApi";
-import { Panel, Segmented, Skeleton, ErrorState } from "@/components/ui";
-import EChart, { AXIS, LEGEND, TOOLTIP } from "@/components/charts/EChart";
+import { Panel, Segmented, Check, Skeleton, ErrorState } from "@/components/ui";
+import EChart, { AXIS, TOOLTIP } from "@/components/charts/EChart";
 import AssetPicker from "@/components/widgets/AssetPicker";
 import { useAsset } from "@/lib/useAsset";
 import { useMounted } from "@/lib/useMounted";
@@ -24,6 +24,8 @@ export default function SeasonalityPage() {
   const [asset, setAsset] = useAsset();
   const [years, setYears] = useState<"5" | "10" | "15" | "20">("15");
   const { data, error, isLoading } = useApi<Season>(`/api/seasonality?id=${asset}&years=${years}`, 3600);
+  // Une année à +40 % écrase la moyenne : on l'ajoute à la demande
+  const [compare, setCompare] = useState(false);
   const mounted = useMounted();
   const today = Math.floor((Date.now() - Date.UTC(new Date().getUTCFullYear(), 0, 1)) / 864e5) + 1;
   const m = new Date().getMonth();
@@ -36,18 +38,17 @@ export default function SeasonalityPage() {
     const firsts = new Set(MONTHS.map((_, k) => days.findIndex((d) => new Date(Date.UTC(2023, 0, d)).getUTCMonth() === k)));
     return {
       tooltip: { ...TOOLTIP, valueFormatter: (v: number) => (v == null ? "n.d." : fmtPct(v)) },
-      legend: LEGEND,
-      grid: { left: 50, right: 20, top: 34, bottom: 30 },
+      grid: { left: 50, right: 20, top: 24, bottom: 30 },
       xAxis: { type: "category", data: days.map(dayLabel), ...AXIS, axisLine: { ...AXIS.axisLine, onZero: false }, axisLabel: { ...AXIS.axisLabel, interval: (i: number) => firsts.has(i), formatter: (v: string) => v.replace(/^\d+ /, ""), align: "left" }, axisTick: { show: true, interval: (i: number) => firsts.has(i), lineStyle: { color: T.line2 } } },
       yAxis: { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: percent } },
       series: [
-        { name: `Moyenne ${data.years.length} ans`, type: "line", data: data.path.map((p) => +p.avg.toFixed(3)), showSymbol: false, lineStyle: { width: 2, color: T.gold }, itemStyle: { color: T.gold },
+        { name: `Moyenne ${data.years.length} ans`, type: "line", data: data.path.map((p) => +p.avg.toFixed(3)), showSymbol: false, lineStyle: { width: 2.4, color: T.fg }, itemStyle: { color: T.fg },
           markLine: { silent: true, symbol: "none", lineStyle: { color: T.accent, type: "solid", width: 1 }, label: { color: T.accent, formatter: "Aujourd'hui", fontSize: 12, fontFamily: T.font }, data: [{ xAxis: dayLabel(today) }] } },
-        { name: `${new Date().getFullYear()}`, type: "line", data: days.map((d) => (cur.has(d) ? +cur.get(d)!.toFixed(3) : null)), showSymbol: false, connectNulls: true, lineStyle: { width: 2, color: T.accent }, itemStyle: { color: T.accent },
-          areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: alpha(T.accent, 0.28) }, { offset: 1, color: alpha(T.accent, 0) }] } } },
+        ...(!compare ? [] : [{ name: `${new Date().getFullYear()}`, type: "line", data: days.map((d) => (cur.has(d) ? +cur.get(d)!.toFixed(3) : null)), showSymbol: false, connectNulls: true, lineStyle: { width: 2, color: T.accent }, itemStyle: { color: T.accent },
+          areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: alpha(T.accent, 0.28) }, { offset: 1, color: alpha(T.accent, 0) }] } } }]),
       ],
     };
-  }, [data, today]);
+  }, [data, today, compare]);
 
   const narrow = mounted && window.innerWidth < 640;
   const monthOpt = useMemo(() => {
@@ -89,7 +90,8 @@ export default function SeasonalityPage() {
       </div>
       {error ? <div className="p-5"><ErrorState error={error} /></div> : (
         <>
-          <Panel title="L'année type, et celle en cours" subtitle="Variation cumulée depuis le 1er janvier">
+          <Panel title="L'année type" subtitle={`Variation cumulée depuis le 1er janvier, moyenne des ${data?.years.length ?? years} dernières années`}
+            right={<Check on={compare} onClick={() => setCompare((x) => !x)}>Comparer à {new Date().getFullYear()}</Check>}>
             {isLoading && !data ? <Skeleton className="h-[380px]" /> : <EChart option={pathOpt} height={380} />}
           </Panel>
           <div className="desk xl:grid-cols-[1.4fr_1fr]">
