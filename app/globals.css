@@ -137,7 +137,7 @@ main .desk > :nth-child(n+4) { animation-delay: .18s !important; }
 @keyframes pop { from { opacity: 0; transform: scale(.4); } 60% { transform: scale(1.12); } }
 @keyframes card-in { from { opacity: 0; transform: translateX(8px) scale(.98); } }
 @keyframes ping-soft { to { transform: scale(2.8); opacity: 0; } }
-@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes draw { from { stroke-dasharray: 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1; stroke-dashoffset: 0; } }
 @keyframes reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 @keyframes sheen { 0%, 70% { transform: translateX(-120%) skewX(-20deg); } 100% { transform: translateX(420%) skewX(-20deg); } }
 .grow-x { animation: grow-x .8s var(--ease-out) backwards; }
@@ -153,6 +153,8 @@ main .desk > :nth-child(n+4) { animation-delay: .18s !important; }
 .dash-editing .react-grid-item > section { cursor: grab; outline: 1px dashed var(--color-accent); outline-offset: -1px; }
 
 .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+/* Bas d'une zone qui défile : la dernière ligne s'efface au lieu d'être tranchée */
+.fade-b { padding-bottom: 24px; mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
 .no-bar { scrollbar-width: none; }
 .no-bar::-webkit-scrollbar { display: none; }
 

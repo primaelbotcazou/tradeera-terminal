@@ -2,9 +2,14 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
-import { Panel, Segmented, Skeleton, ErrorState, Fact, Bar, Ccy } from "@/components/ui";
+import { Segmented, Check, Skeleton, ErrorState, Fact } from "@/components/ui";
 import { useMounted } from "@/lib/useMounted";
-import { countdown } from "@/lib/format";
+import { useAsset } from "@/lib/useAsset";
+import { ASSET_CCY } from "@/lib/chartEvents";
+import { BY_ID, withArticle } from "@/lib/instruments";
+import { dayReaction, kindOf, nextRelease, ordinaryDay, type Release } from "@/lib/releases";
+import type { Candle } from "@/components/charts/PriceChart";
+import { countdown, fmtNum, fmtPct, tone } from "@/lib/format";
 
 interface CalEvent { id: string; title: string; currency: string; date: string; impact: "High" | "Medium" | "Low" | "Holiday"; forecast: string; previous: string; actual?: string }
 
@@ -15,7 +20,7 @@ const IMPACT = { High: { label: "Fort", level: 3 }, Medium: { label: "Moyen", le
 function Impact({ i }: { i: CalEvent["impact"] }) {
   const n = IMPACT[i].level;
   if (!n) return <span className="text-[13px] text-mute">Férié</span>;
-  return <span title={`Impact ${IMPACT[i].label.toLowerCase()}`} className="inline-flex items-end gap-0.5">{[6, 9, 12].map((h, k) => <span key={h} className={clsx("w-1", k < n ? (n === 3 ? "bg-down" : n === 2 ? "bg-gold" : "bg-mute") : "bg-panel-3")} style={{ height: h }} />)}</span>;
+  return <span title={`Impact ${IMPACT[i].label.toLowerCase()}`} className="inline-flex items-end gap-0.5">{[6, 9, 12].map((h, k) => <span key={h} className={clsx("w-1 rounded-[1px]", k < n ? "bg-fg" : "bg-[#272d58]")} style={{ height: h }} />)}</span>;
 }
 
 export default function CalendarPage() {
@@ -38,18 +43,19 @@ export default function CalendarPage() {
     return [...m];
   }, [events]);
 
-  const nextId = events.find((e) => new Date(e.date).getTime() > Date.now())?.id;
-  const next = events.find((e) => e.id === nextId);
+  const [asset] = useAsset();
+  const next = nextRelease(events, ASSET_CCY[asset] ?? [])?.next ?? events.find((e) => new Date(e.date).getTime() > Date.now());
+  const nextDate = next?.date;
+  // La source ne donne pas toujours le résultat : la colonne n'apparaît que s'il y en a au moins un
+  const results = events.some((e) => e.actual);
   const toggle = (c: string) => setCcys((s) => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; });
-
-  const load = CCYS.map((c) => [c, (data || []).filter((e) => e.currency === c && e.impact === "High").length] as const).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
 
   return (
     <div className="desk xl:grid-cols-[minmax(0,1fr)_320px]">
       <section className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-5 py-2">
           <div className="no-bar flex max-w-full gap-4 overflow-x-auto">
-            {CCYS.map((c) => <button key={c} onClick={() => toggle(c)} aria-pressed={ccys.has(c)} className={clsx("py-1 font-medium", ccys.has(c) ? "text-accent" : "text-mute hover:text-dim")}>{c}</button>)}
+            {CCYS.map((c) => <Check key={c} on={ccys.has(c)} onClick={() => toggle(c)}>{c}</Check>)}
           </div>
           <div className="sm:ml-auto"><Segmented value={impact} onChange={setImpact} size="xs" options={[{ value: "all", label: "Tout" }, { value: "medium", label: "Moyen et fort" }, { value: "high", label: "Fort" }]} /></div>
         </div>
@@ -60,20 +66,20 @@ export default function CalendarPage() {
                 <tbody key={day}>
                   <tr className="border-b border-line-2">
                     <th colSpan={4} className={clsx("!text-[16px] !font-semibold !text-fg text-left first-letter:uppercase", di && "!pt-7")}>{day}</th>
-                    <th className="hidden text-right align-bottom sm:table-cell">Publié</th><th className="text-right align-bottom">Prévu</th><th className="text-right align-bottom">Précédent</th><th className="hidden sm:table-cell" />
+                    {results && <th className="hidden text-right align-bottom sm:table-cell">Publié</th>}<th className="text-right align-bottom">Prévu</th><th className="text-right align-bottom">Précédent</th><th className="hidden sm:table-cell" />
                   </tr>
-                  {evs.map((e) => {
+                  {evs.map((e, k) => {
                     const past = new Date(e.date).getTime() < Date.now();
                     return (
-                      <tr key={e.id} className={clsx(past && "text-mute", e.id === nextId && "bg-electric/40")}>
+                      <tr key={e.id} className={clsx("[&>td]:h-11", past && "text-mute", e.id === next?.id && "bg-electric/40")}>
                         <td className="w-14 sm:w-20">{new Date(e.date).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</td>
                         <td className="w-10 sm:w-14">{e.currency}</td>
                         <td className="w-8 sm:w-14"><Impact i={e.impact} /></td>
                         <td className={clsx(!past && e.impact === "High" && "font-semibold")}>{e.title}</td>
-                        <td className="hidden w-24 text-right font-semibold sm:table-cell">{e.actual || ""}</td>
+                        {results && <td className="hidden w-24 text-right font-semibold sm:table-cell">{e.actual || (past && e.impact !== "Holiday" ? <span className="font-normal">n.d.</span> : "")}</td>}
                         <td className="w-14 text-right sm:w-24">{e.forecast}</td>
                         <td className="w-14 text-right text-mute sm:w-24">{e.previous}</td>
-                        <td className="hidden w-36 whitespace-nowrap text-right text-[13px] text-gold sm:table-cell">{past ? "" : countdown(e.date)}</td>
+                        <td className="hidden w-36 whitespace-nowrap text-right text-[13px] text-gold sm:table-cell">{past || e.date === evs[k - 1]?.date ? "" : countdown(e.date)}</td>
                       </tr>
                     );
                   })}
@@ -95,17 +101,41 @@ export default function CalendarPage() {
               <div className="mt-3 flex gap-8"><Fact label="Prévu">{next.forecast || "n.d."}</Fact><Fact label="Précédent" className="text-dim">{next.previous || "n.d."}</Fact></div>
             </>
           ) : null}
-          {load.length > 0 && (
-            <div className="mt-8">
-              <p className="font-semibold">Publications à fort impact</p>
-              <div className="mt-2 space-y-1.5">
-                {load.map(([c, n]) => <div key={c} className="num flex items-center gap-3"><Ccy code={c} /><Bar value={n} max={load[0][1]} tone="neutral" /><span className="w-5 text-right">{n}</span></div>)}
-              </div>
-            </div>
-          )}
+          <PastReaction events={data} asset={asset} />
           <p className="mt-6 text-[13px] text-mute">{mounted ? `Heures de ${Intl.DateTimeFormat().resolvedOptions().timeZone.split("/").pop()?.replace("_", " ")}. ` : ""}Semaine en cours et suivante.</p>
         </div>
       </aside>
+    </div>
+  );
+}
+
+/** Ce que l'actif suivi a fait lors des dernières sorties de la prochaine statistique américaine */
+function PastReaction({ events, asset }: { events?: CalEvent[]; asset: string }) {
+  const { data: macro } = useApi<{ releases: Release[] }>("/api/macro", 300);
+  const { data: px } = useApi<{ candles: Candle[] }>(`/api/candles?id=${asset}&interval=1d&range=2y`, 60);
+  const up = (events ?? []).filter((e) => kindOf(e) && new Date(e.date).getTime() > Date.now())[0];
+  const kind = up && kindOf(up), candles = px?.candles ?? [];
+  // Sans publication suivie dans les deux semaines, on garde la dernière sortie connue
+  const target = kind ?? macro?.releases.at(-1)?.kind;
+  const past = (macro?.releases ?? []).filter((r) => r.kind === target).map((r) => ({ r, d: dayReaction(candles, r.date)?.day })).filter((x) => x.d != null).slice(-8).reverse() as { r: Release; d: number }[];
+  if (past.length < 3) return null;
+  const avg = past.reduce((a, x) => a + Math.abs(x.d), 0) / past.length, normal = ordinaryDay(candles);
+  const top = Math.max(...past.map((x) => Math.abs(x.d)));
+  return (
+    <div className="mt-8">
+      <p className="font-semibold">{BY_ID[asset]?.name}, réaction passée</p>
+      <p className="text-[13px] text-mute">Les jours de publication : {past[0].r.label.replace(/^./, (c) => c.toLowerCase())}</p>
+      <p className="num mt-1 text-[13px] leading-snug text-dim">{withArticle(asset).replace(/^./, (c) => c.toUpperCase())} bouge de {fmtNum(avg, 2)}&nbsp;% en moyenne{normal ? `, contre ${fmtNum(normal, 2)}\u00a0% un jour ordinaire` : ""}.</p>
+      <ul className="num mt-3 space-y-1">
+        {past.map(({ r, d }) => (
+          <li key={r.date} className="grid grid-cols-[4.2rem_3rem_1fr_3.9rem] items-center gap-2 text-[13px]">
+            <span className="text-mute">{new Date(r.date).toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" })}</span>
+            <span className="text-dim">{r.display}</span>
+            <span className="relative h-4"><span className="absolute inset-y-0 left-1/2 w-px bg-line-2" /><span className={clsx("absolute inset-y-1 rounded-[2px]", d >= 0 ? "left-1/2 bg-up" : "right-1/2 bg-down")} style={{ width: `${(Math.abs(d) / top) * 50}%` }} /></span>
+            <span className={clsx("text-right font-semibold", tone(d))}>{fmtPct(d)}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

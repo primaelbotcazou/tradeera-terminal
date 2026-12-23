@@ -2,12 +2,12 @@
 import { useEffect, useRef } from "react";
 import * as echarts from "echarts/core";
 import { LineChart, BarChart, HeatmapChart, TreemapChart } from "echarts/charts";
-import { GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, MarkLineComponent, VisualMapComponent } from "echarts/components";
+import { GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, MarkLineComponent, VisualMapComponent, TitleComponent, AxisPointerComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import type { EChartsCoreOption } from "echarts/core";
 import { T, alpha } from "@/lib/theme";
 
-echarts.use([LineChart, BarChart, HeatmapChart, TreemapChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, MarkLineComponent, VisualMapComponent, CanvasRenderer]);
+echarts.use([LineChart, BarChart, HeatmapChart, TreemapChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, MarkLineComponent, VisualMapComponent, TitleComponent, AxisPointerComponent, CanvasRenderer]);
 
 export const AXIS = {
   axisLine: { lineStyle: { color: T.line2 } },

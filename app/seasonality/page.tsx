@@ -16,6 +16,8 @@ interface Season {
   path: { day: number; avg: number }[]; current: { day: number; value: number }[]; yearly: { year: number; ret: number }[];
 }
 
+/** Graduation en pour cent */
+const percent = (v: number) => `${fmtNum(v, Number.isInteger(v) ? 0 : 1)}\u00a0%`;
 const dayLabel = (d: number) => { const dt = new Date(Date.UTC(2023, 0, d)); return `${dt.getUTCDate()} ${MONTHS[dt.getUTCMonth()]}`; };
 
 export default function SeasonalityPage() {
@@ -30,37 +32,36 @@ export default function SeasonalityPage() {
     if (!data) return {};
     const cur = new Map(data.current.map((c) => [c.day, c.value]));
     const days = data.path.map((p) => p.day);
+    // Graduation au premier point de chaque mois
+    const firsts = new Set(MONTHS.map((_, k) => days.findIndex((d) => new Date(Date.UTC(2023, 0, d)).getUTCMonth() === k)));
     return {
-      tooltip: { ...TOOLTIP, valueFormatter: (v: number) => (v == null ? "—" : fmtPct(v)) },
+      tooltip: { ...TOOLTIP, valueFormatter: (v: number) => (v == null ? "n.d." : fmtPct(v)) },
       legend: LEGEND,
       grid: { left: 50, right: 20, top: 34, bottom: 30 },
-      xAxis: { type: "category", data: days.map(dayLabel), ...AXIS, axisLabel: { ...AXIS.axisLabel, interval: 30 } },
-      yAxis: { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => `${v}%` } },
+      xAxis: { type: "category", data: days.map(dayLabel), ...AXIS, axisLine: { ...AXIS.axisLine, onZero: false }, axisLabel: { ...AXIS.axisLabel, interval: (i: number) => firsts.has(i), formatter: (v: string) => v.replace(/^\d+ /, ""), align: "left" }, axisTick: { show: true, interval: (i: number) => firsts.has(i), lineStyle: { color: T.line2 } } },
+      yAxis: { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: percent } },
       series: [
         { name: `Moyenne ${data.years.length} ans`, type: "line", data: data.path.map((p) => +p.avg.toFixed(3)), showSymbol: false, lineStyle: { width: 2, color: T.gold }, itemStyle: { color: T.gold },
-          markLine: { silent: true, symbol: "none", lineStyle: { color: T.accent, type: "solid", width: 1 }, label: { color: T.accent, formatter: "Aujourd'hui", fontSize: 10 }, data: [{ xAxis: dayLabel(today) }] } },
+          markLine: { silent: true, symbol: "none", lineStyle: { color: T.accent, type: "solid", width: 1 }, label: { color: T.accent, formatter: "Aujourd'hui", fontSize: 12, fontFamily: T.font }, data: [{ xAxis: dayLabel(today) }] } },
         { name: `${new Date().getFullYear()}`, type: "line", data: days.map((d) => (cur.has(d) ? +cur.get(d)!.toFixed(3) : null)), showSymbol: false, connectNulls: true, lineStyle: { width: 2, color: T.accent }, itemStyle: { color: T.accent },
           areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: alpha(T.accent, 0.28) }, { offset: 1, color: alpha(T.accent, 0) }] } } },
       ],
     };
   }, [data, today]);
 
+  const narrow = mounted && window.innerWidth < 640;
   const monthOpt = useMemo(() => {
     if (!data) return {};
     return {
-      tooltip: { ...TOOLTIP, axisPointer: { type: "" } },
-      grid: { left: 50, right: 50, top: 20, bottom: 30 },
-      xAxis: { type: "category", data: MONTHS, ...AXIS },
-      yAxis: [
-        { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => `${v}%` } },
-        { type: "value", min: 0, max: 100, ...AXIS, splitLine: { show: false }, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => `${v}%` } },
-      ],
+      tooltip: { ...TOOLTIP, axisPointer: { type: "" }, valueFormatter: (v: number) => fmtPct(v) },
+      grid: { left: 50, right: 8, top: 20, bottom: 44 },
+      xAxis: { type: "category", data: MONTHS, ...AXIS, axisLabel: { ...AXIS.axisLabel, interval: 0, lineHeight: 17, rich: { w: { color: T.dim, fontSize: 12, fontFamily: T.font } }, formatter: (v: string, i: number) => `${v}\n{w|${fmtNum(data.monthly[i]?.winRate, 0)}${narrow ? "" : "\u00a0%"}}` } },
+      yAxis: { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: percent } },
       series: [
         { name: "Rendement moyen", type: "bar", data: data.monthly.map((x, i) => ({ value: +x.avg.toFixed(2), itemStyle: { color: x.avg >= 0 ? T.up : T.down, opacity: i === m ? 1 : 0.7 } })), barWidth: "55%" },
-        { name: "% années positives", type: "line", yAxisIndex: 1, data: data.monthly.map((x) => +x.winRate.toFixed(0)), symbol: "circle", symbolSize: 7, lineStyle: { width: 0 }, itemStyle: { color: T.gold } },
       ],
     };
-  }, [data, m]);
+  }, [data, m, narrow]);
 
   const cm = mounted ? data?.monthly[m] : undefined;
   const nm = mounted ? data?.monthly[(m + 1) % 12] : undefined;
@@ -72,7 +73,7 @@ export default function SeasonalityPage() {
       <div className="desk lg:grid-cols-[auto_1fr_1fr]">
         <section className="flex flex-col justify-between gap-2 px-5 py-4 lg:w-80">
           <AssetPicker value={asset} onChange={setAsset} large />
-          <div className="-ml-2"><Segmented value={years} onChange={setYears} size="xs" options={[{ value: "5", label: "5 ans" }, { value: "10", label: "10 ans" }, { value: "15", label: "15 ans" }, { value: "20", label: "20 ans" }]} /></div>
+          <div><Segmented value={years} onChange={setYears} size="xs" options={[{ value: "5", label: "5 ans" }, { value: "10", label: "10 ans" }, { value: "15", label: "15 ans" }, { value: "20", label: "20 ans" }]} /></div>
         </section>
         {months.map(({ i, t, x }) => (
           <section key={t} className="px-5 py-4">
@@ -92,13 +93,13 @@ export default function SeasonalityPage() {
             {isLoading && !data ? <Skeleton className="h-[380px]" /> : <EChart option={pathOpt} height={380} />}
           </Panel>
           <div className="desk xl:grid-cols-[1.4fr_1fr]">
-            <Panel title="Mois par mois" subtitle="Barres : variation moyenne. Points : part des années en hausse.">
+            <Panel title="Mois par mois" subtitle="Variation moyenne, et sous chaque mois la part des années en hausse">
               {isLoading && !data ? <Skeleton className="h-[300px]" /> : <EChart option={monthOpt} height={300} />}
             </Panel>
             <Panel title="Année par année">
-              <div className="num grid grid-cols-4 gap-1 sm:grid-cols-5">
+              <div className="num grid h-full auto-rows-fr grid-cols-3 gap-1.5 sm:grid-cols-5">
                 {[...(data?.yearly || [])].reverse().map((y) => (
-                  <div key={y.year} className="tile rounded-md px-3 py-2.5" style={{ background: heatColor(y.ret, 25) }}><p className="text-[13px] opacity-80">{y.year}</p><p className="font-semibold">{fmtPct(y.ret, 1)}</p></div>
+                  <div key={y.year} className="tile flex min-h-[70px] flex-col justify-center rounded-md px-3 py-2.5" style={{ background: heatColor(y.ret, 25) }}><p className="text-[13px]">{y.year}</p><p className="font-semibold">{fmtPct(y.ret, 1)}</p></div>
                 ))}
               </div>
             </Panel>

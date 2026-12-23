@@ -7,15 +7,16 @@ import { Panel, Segmented, Badge, Skeleton, ErrorState, Meter, Sparkline, Center
 import { useEdition } from "@/lib/useEdition";
 import { useAsset } from "@/lib/useAsset";
 import CotMap from "@/components/widgets/CotMap";
-import EChart, { AXIS, LEGEND, TOOLTIP } from "@/components/charts/EChart";
+import EChart, { AXIS, TOOLTIP } from "@/components/charts/EChart";
 import { useMounted } from "@/lib/useMounted";
-import { fmtCompact, fmtSigned, fmtNum, tone, countdown } from "@/lib/format";
+import { MONTHS, fmtCompact, fmtSigned, fmtNum, tone, countdown } from "@/lib/format";
+import { nextCotRelease, since, weekly, YEARS_3 } from "@/lib/cotDates";
 
 interface CotPoint { date: string; oi: number; specLong: number; specShort: number; specNet: number; commLong: number; commShort: number; commNet: number; smallLong: number; smallShort: number; smallNet: number; cats?: [number, number][] }
 interface DetailCat { label: string; name: string; long: number; shortPos: number; net: number; change: number; index: number }
 interface Summary {
   market: { code: string; id: string; name: string; group: string };
-  latest: CotPoint; weekChange: number; cotIndex: number; cotIndex26: number; commIndex: number; longPct: number; signal: string;
+  latest: CotPoint; prevDate: string | null; weekChange: number; cotIndex: number; cotIndex26: number; commIndex: number; longPct: number; signal: string;
   alerts: { kind: string; tone: "up" | "down" | "neutral"; text: string }[]; weekZ: number;
   report: "TFF" | "DIS" | null; detail: DetailCat[] | null; fundIndex: number | null; fundNet: number | null; fundChange: number | null; streak: number; oiChange: number;
 }
@@ -33,7 +34,12 @@ const PRICE_MAP: Record<string, { id: string; inverse?: boolean }> = {
 /** Marché COT qui correspond à un actif du terminal */
 const COT_OF: Record<string, string> = Object.fromEntries(Object.entries(PRICE_MAP).reverse().map(([m, p]) => [p.id, m]));
 
-const ALERT_LABEL: Record<string, string> = { extreme_long: "Extrême long", extreme_short: "Extrême short", divergence: "Divergence", flow: "Flux inhabituel", flip: "Bascule", funds: "Fonds", streak: "Série" };
+/** Courbe de prix : la même couleur dans la légende et sur le graphique */
+const PRICE_LINE = "#aab3d0";
+/** Graduation d'un axe de temps : « janv. 26 » */
+const monthTick = (t: number) => { const d = new Date(t); return `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`; };
+/** « 23 déc. » */
+const dayTick = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
 
 const GROUPS = ["Tous", "Devises", "Métaux", "Énergie", "Indices", "Taux", "Crypto", "Agricoles"] as const;
 
@@ -41,26 +47,12 @@ function signalTone(s: string) {
   return s.startsWith("Extrême long") || s === "Haussier" ? "up" : s.startsWith("Extrême short") || s === "Baissier" ? "down" : "neutral";
 }
 
-function nextCotRelease() {
-  // Vendredi 15h30 heure de New York
-  const now = new Date();
-  for (let i = 0; i < 8; i++) {
-    const d = new Date(now.getTime() + i * 864e5);
-    const ny = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short" }).format(d);
-    if (ny !== "Fri") continue;
-    const ymd = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(d);
-    // 15h30 NY = 20h30 UTC (heure d'hiver) ou 19h30 UTC (heure d'été)
-    const probe = new Date(`${ymd}T12:00:00Z`);
-    const nyHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false }).format(probe));
-    const offset = 12 - nyHour;
-    const t = new Date(`${ymd}T${String(15 + offset).padStart(2, "0")}:30:00Z`);
-    if (t > now) return t.toISOString();
-  }
-  return null;
-}
+/** Date d'un rapport : « mercredi 16 décembre » */
+const reportDay = (d: string) => new Date(d).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+const isExtreme = (r: Row) => r.cotIndex >= 90 || r.cotIndex <= 10;
 
 export default function CotPage() {
-  const { data, error, isLoading } = useApi<Row[]>("/api/cot", 1800);
+  const { data, error, isLoading } = useApi<Row[]>("/api/cot", 300);
   const [group, setGroup] = useState<(typeof GROUPS)[number]>("Tous");
   const [sel, setSelState] = useState("GOLD");
   // Marché sélectionné dans l'adresse (?m=GOLD) : lien partageable et conservé au rechargement
@@ -78,73 +70,42 @@ export default function CotPage() {
     if (PRICE_MAP[id]) setAsset(PRICE_MAP[id].id);
     const u = new URL(window.location.href); u.searchParams.set("m", id); window.history.replaceState(null, "", u);
   };
-  const [sort, setSort] = useState<"default" | "index" | "funds" | "change">("default");
+  const [sort, setSort] = useState<"default" | "extreme" | "funds" | "change">("default");
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
   const rows = useMemo(() => {
     let r = (data || []).filter((x) => group === "Tous" || x.market.group === group);
-    if (sort === "index") r = [...r].sort((a, b) => b.cotIndex - a.cotIndex);
+    if (sort === "extreme") r = [...r].sort((a, b) => Math.abs(b.cotIndex - 50) - Math.abs(a.cotIndex - 50));
     if (sort === "funds") r = [...r].sort((a, b) => (b.fundIndex ?? -1) - (a.fundIndex ?? -1));
     if (sort === "change") r = [...r].sort((a, b) => Math.abs(b.weekChange / (b.latest.oi || 1)) - Math.abs(a.weekChange / (a.latest.oi || 1)));
     return r;
   }, [data, group, sort]);
-
-  const extremes = useMemo(() => {
-    const d = data || [];
-    return {
-      long: [...d].sort((a, b) => b.cotIndex - a.cotIndex).slice(0, 3),
-      short: [...d].sort((a, b) => a.cotIndex - b.cotIndex).slice(0, 3),
-    };
-  }, [data]);
 
   const mounted = useMounted();
   const full = useEdition() === "full";
   const next = mounted ? nextCotRelease() : null;
   const reportDate = data?.[0]?.latest.date;
 
-  const extreme = (title: string, list: Row[], cls: string) => (
-    <div>
-      <p className="text-[13px] text-mute">{title}</p>
-      {list.map((r) => (
-        <button key={r.market.id} onClick={() => setSel(r.market.id)} className="flex w-full justify-between gap-3 py-0.5 text-left hover:text-accent">
-          <span className="truncate">{r.market.name}</span><span className={clsx("num font-semibold", cls)}>{Math.round(r.cotIndex)}</span>
-        </button>
-      ))}
-    </div>
-  );
+  const tight = (data ?? []).filter(isExtreme).length;
 
   return (
     <div className="desk">
-      <div className="desk lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <section className="px-5 py-5">
-          <p className="text-[13px] text-mute">
-            Rapport CFTC du {reportDate ? new Date(reportDate).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) : "…"}. Le suivant sort {next ? <span className="num text-gold">{countdown(next)}</span> : "vendredi"}, vendredi 15 h 30 à New York.
-          </p>
-          {!data ? <Skeleton className="mt-3 h-28" /> : <Brief data={data} onSelect={setSel} />}
-        </section>
-        <section className="px-5 py-5">
-          {!data ? <Skeleton className="h-28" /> : (
-            <div className="grid grid-cols-2 gap-8">
-              {extreme("Les plus acheteurs", extremes.long, "text-up")}
-              {extreme("Les plus vendeurs", extremes.short, "text-down")}
-            </div>
-          )}
-          <p className="mt-3 text-[13px] leading-snug text-mute">COT Index sur 3 ans : 0 pour la position la plus vendeuse des spéculateurs, 100 pour la plus acheteuse. Au-delà de 90 ou sous 10, c&apos;est un extrême.</p>
-        </section>
-      </div>
+      <section className="px-5 py-5">
+        <p className="text-[13px] text-mute">
+          Positions du {reportDate ? reportDay(reportDate) : "…"}, publiées par la CFTC.{" "}
+          {next && <>Rapport suivant <span className="num text-gold">{countdown(next)}</span>, {new Date(next).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}.</>}
+        </p>
+        {!data ? <Skeleton className="mt-3 h-20" /> : <Brief data={data} onSelect={setSel} />}
+      </section>
 
-      <div className="desk xl:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)]">
+      <div className="desk xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <Panel title="Marchés" bodyClass=""
           right={<>
-            <Segmented value={sort} onChange={setSort} size="xs" options={[{ value: "default", label: "Par classe" }, { value: "index", label: "COT Index" }, { value: "funds", label: "Fonds" }, { value: "change", label: "Variation" }]} />
+            <Segmented scroll value={sort} onChange={setSort} size="xs" options={[{ value: "default", label: "Par classe" }, { value: "extreme", label: "Extrêmes" }, { value: "funds", label: "Fonds" }, { value: "change", label: "Variation" }]} />
             {full && <button onClick={() => exportCsv(rows)} disabled={!rows.length} title="Télécharger le tableau pour Excel" className="text-[13px] text-dim underline underline-offset-2 hover:text-fg disabled:opacity-40">Exporter</button>}
           </>}>
-          <div className="no-bar flex gap-4 overflow-x-auto px-5 pb-2 text-[13px]">
-            {GROUPS.map((g) => (
-              <button key={g} onClick={() => setGroup(g)} className={clsx("whitespace-nowrap py-1", g === group ? "font-semibold text-accent" : "text-dim hover:text-fg")}>{g}</button>
-            ))}
-          </div>
+          <div className="px-5 pb-3"><Segmented scroll value={group} onChange={setGroup} size="xs" options={GROUPS.map((g) => ({ value: g, label: g }))} /></div>
           {error ? <div className="p-5"><ErrorState error={error} /></div> : isLoading && !data ? (
             <div className="space-y-2 p-5">{Array.from({ length: 12 }).map((_, i) => <Skeleton key={i} className="h-8" />)}</div>
           ) : (
@@ -154,7 +115,7 @@ export default function CotPage() {
                   <tr>
                     <th>Marché</th>
                     <th className="text-right">Net<span className="hidden sm:inline"> spéculateurs</span></th>
-                    <th className="hidden text-right sm:table-cell">Semaine</th>
+                    <th className="hidden text-right sm:table-cell" title={data?.[0]?.prevDate ? `Depuis le rapport du ${reportDay(data[0].prevDate)}` : undefined}>Sur 7 jours</th>
                     <th className="hidden text-right min-[1700px]:table-cell">Acheteurs</th>
                     <th className="text-right sm:w-40 sm:text-left"><span className="hidden sm:inline">COT </span>Index</th>
                     <th className="hidden text-right sm:table-cell" title="COT Index 3 ans des fonds, rapport détaillé">Fonds</th>
@@ -175,13 +136,16 @@ export default function CotPage() {
                           <span className="w-7 shrink-0 text-right font-semibold">{Math.round(r.cotIndex)}</span>
                         </div>
                       </td>
-                      <td className="hidden text-right text-dim sm:table-cell">{r.fundIndex == null ? "" : Math.round(r.fundIndex)}</td>
+                      <td className="hidden text-right text-dim sm:table-cell">{r.fundIndex == null ? "n.d." : Math.round(r.fundIndex)}</td>
                       <td>{r.signal === "Neutre" ? <span className="text-mute">Neutre</span> : <Badge tone={signalTone(r.signal)}>{r.signal}</Badge>}</td>
                       <td className="hidden text-right min-[1500px]:table-cell"><Sparkline data={r.spark} width={84} height={20} color="var(--color-dim)" /></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              <p className="px-5 py-4 text-[13px] leading-snug text-mute">COT Index : place des spéculateurs entre leur position la plus vendeuse (0) et la plus acheteuse (100) des trois dernières années. Au-delà de 90 ou sous 10, c&apos;est un extrême.{" "}
+                {tight > 0 && sort !== "extreme" && <button onClick={() => { setGroup("Tous"); setSort("extreme"); }} className="text-accent underline underline-offset-2">{tight > 1 ? `Voir les ${tight} marchés à l'extrême` : "Voir le marché à l'extrême"}</button>}
+              </p>
             </div>
           )}
         </Panel>
@@ -190,32 +154,50 @@ export default function CotPage() {
 
       <CotMap rows={data} sel={sel} onSelect={setSel} />
       {full && <SmartMoney data={data} sel={sel} onSelect={setSel} />}
-      <Signals data={data} sel={sel} onSelect={setSel} />
+      {full && <Signals data={data} sel={sel} onSelect={setSel} />}
     </div>
   );
 }
 
-const ALERT_ORDER = ["extreme_long", "extreme_short", "funds", "divergence", "flip", "streak", "flow"];
+/** Une ligne par marché : ce que font les spéculateurs, ce que font les commerciaux, ce que cela annonce */
+function read(r: Row) {
+  const has = (k: string) => r.alerts?.some((a) => a.kind === k);
+  const idx = Math.round(r.cotIndex), weeks = Math.abs(r.streak), who = r.detail?.[0].name ?? "Fonds";
+  const facts: string[] = [];
+  if (idx >= 90) facts.push(`Achat extrême, index ${idx}`);
+  if (idx <= 10) facts.push(`Vente extrême, index ${idx}`);
+  if (has("funds")) facts.push(`${who} au plus ${r.fundIndex! >= 95 ? "acheteur" : "vendeur"} de 3 ans`);
+  if (has("flip")) facts.push(`${facts.length ? "p" : "P"}assage net ${r.latest.specNet > 0 ? "acheteur" : "vendeur"}`);
+  if (has("flow")) facts.push(`${r.weekChange > 0 ? "Achats" : "Ventes"} inhabituels, ${fmtSigned(r.weekChange)}`.replace("Ventes inhabituels", "Ventes inhabituelles"));
+  if (has("streak")) facts.push(`${weeks}e semaine ${r.streak > 0 ? "d'achats" : "de ventes"}`);
+  if (!facts.length) facts.push(`${idx >= 50 ? "Acheteurs" : "Vendeurs"}, index ${idx}`);
+  const opposed = has("divergence");
+  const side = idx >= 90 || (opposed && r.commIndex <= 20) ? "down" : idx <= 10 || (opposed && r.commIndex >= 80) ? "up" : "neutral";
+  // Une position tendue dont les commerciaux prennent le contre-pied passe avant tout le reste
+  const rank = (isExtreme(r) ? 4 : 0) + (opposed ? 2 : 0) + (has("funds") ? 1 : 0);
+  return { r, facts: facts.slice(0, 2).join(", "), comm: opposed ? `Commerciaux à l'opposé, index ${Math.round(r.commIndex)}` : "", side, rank } as const;
+}
 
-/** Signaux de la semaine, réunis par marché */
 function Signals({ data, sel, onSelect }: { data: Row[] | undefined; sel: string; onSelect: (id: string) => void }) {
-  const list = useMemo(() => (data || []).filter((r) => r.alerts?.length)
-    .map((r) => ({ r, alerts: [...r.alerts].sort((a, b) => ALERT_ORDER.indexOf(a.kind) - ALERT_ORDER.indexOf(b.kind)) }))
-    .sort((a, b) => ALERT_ORDER.indexOf(a.alerts[0].kind) - ALERT_ORDER.indexOf(b.alerts[0].kind)), [data]);
+  const [all, setAll] = useState(false);
+  const list = useMemo(() => (data || []).filter((r) => r.alerts?.length).map(read).sort((a, b) => b.rank - a.rank), [data]);
+  // D'abord les signaux qui ont un sens ; les simples séries viennent à la demande
+  const strong = Math.max(6, list.filter((x) => x.rank >= 2).length);
   return (
-    <Panel title="Signaux de la semaine" subtitle="Extrêmes, commerciaux à contre-courant, flux inhabituels et bascules">
-      {!data ? <Skeleton className="h-24" /> : !list.length ? <p className="text-dim">Rien de remarquable cette semaine : pas de position extrême ni de flux inhabituel.</p> : (
-        <ul className="gap-x-10 md:columns-2 2xl:columns-3">
-          {list.map(({ r, alerts }) => (
-            <li key={r.market.id} className="break-inside-avoid border-t border-line first:border-0">
-              <button onClick={() => onSelect(r.market.id)} className={clsx("w-full py-2.5 text-left hover:text-accent", sel === r.market.id && "text-accent")}>
-                <span className="font-semibold">{r.market.name}</span>
-                {alerts.map((a) => (
-                  <span key={a.kind} className="mt-0.5 block text-[13px] leading-snug text-dim">{!["funds", "streak"].includes(a.kind) && <Badge tone={a.tone}>{ALERT_LABEL[a.kind] || a.kind}</Badge>} {a.text}</span>
-                ))}
+    <Panel title="Signaux du rapport" subtitle="Positions extrêmes, commerciaux à contre-courant, flux inhabituels et bascules" bodyClass="px-2 pb-3">
+      {!data ? <Skeleton className="h-24" /> : !list.length ? <p className="px-3 text-dim">Rien de remarquable : pas de position extrême ni de flux inhabituel.</p> : (
+        <ul>
+          {(all ? list : list.slice(0, strong)).map(({ r, facts, comm, side }) => (
+            <li key={r.market.id} className="border-t border-line first:border-0">
+              <button onClick={() => onSelect(r.market.id)} className={clsx("grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-6 gap-y-0.5 rounded-lg px-3 py-2.5 text-left md:grid-cols-[11rem_minmax(0,1.3fr)_minmax(0,1fr)_9rem]", sel === r.market.id ? "bg-electric/40" : "hover:bg-panel-2")}>
+                <span className="truncate font-semibold">{r.market.name}</span>
+                <span className="num text-[14px] text-dim max-md:col-span-2 max-md:row-start-2">{facts}</span>
+                <span className="num text-[14px] text-dim max-md:col-span-2 max-md:row-start-3">{comm}</span>
+                <span className={clsx("text-right text-[14px] font-semibold", side === "up" ? "text-up" : side === "down" ? "text-down" : "text-mute")}>{side === "up" ? "Risque de hausse" : side === "down" ? "Risque de baisse" : "À surveiller"}</span>
               </button>
             </li>
           ))}
+          {list.length > strong && <li className="border-t border-line px-3 pt-3"><button onClick={() => setAll((x) => !x)} className="text-[14px] text-accent hover:underline">{all ? "Réduire" : `Voir ${list.length - strong} signaux plus faibles`}</button></li>}
         </ul>
       )}
     </Panel>
@@ -223,7 +205,7 @@ function Signals({ data, sel, onSelect }: { data: Row[] | undefined; sel: string
 }
 
 function CotDetail({ id }: { id: string }) {
-  const { data, error } = useApi<Detail>(`/api/cot?id=${id}`, 1800);
+  const { data, error } = useApi<Detail>(`/api/cot?id=${id}`, 300);
   const px = PRICE_MAP[id];
   const { data: price } = useApi<{ candles: { time: number; close: number }[] }>(px ? `/api/candles?id=${px.id}&interval=1wk&range=5y` : null, 3600);
   const [range, setRange] = useState<"52" | "104" | "156" | "all">("104");
@@ -232,7 +214,7 @@ function CotDetail({ id }: { id: string }) {
 
   const hist = useMemo(() => {
     const h = data?.history || [];
-    return range === "all" ? h : h.slice(-Number(range));
+    return range === "all" ? h : since(h, Number(range) * 7);
   }, [data, range]);
 
   const option = useMemo(() => {
@@ -245,48 +227,45 @@ function CotDetail({ id }: { id: string }) {
       for (const c of pc) { if (c.time <= t) v = c.close; else break; }
       return v;
     });
-    const priceName = px?.inverse ? "Prix (inversé)" : "Prix";
+    const at = (f: (h: CotPoint) => number | null) => hist.map((h) => [h.date, f(h)]);
+    const line = (name: string, color: string, data: unknown[], extra = {}) => ({ name, type: "line", data, showSymbol: false, connectNulls: true, lineStyle: { width: 1.5, color }, itemStyle: { color }, ...extra });
+    const zero = { markLine: { silent: true, symbol: "none", data: [{ yAxis: 0 }], lineStyle: { color: T.line2, type: "solid" }, label: { show: false } } };
+    const main = { lineStyle: { width: 2.2, color: SERIES[0] }, ...zero };
+    const time = { type: "time", ...AXIS, splitLine: { show: false }, axisLabel: { ...AXIS.axisLabel, hideOverlap: true, formatter: monthTick },
+      axisPointer: { label: { formatter: (x: { value: number }) => new Date(x.value).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) } } };
     return {
-      tooltip: { ...TOOLTIP, valueFormatter: (v: number) => (v == null ? "—" : Math.abs(v) > 1000 ? fmtCompact(v) : fmtNum(v, 2)) },
-      legend: { ...LEGEND, type: "scroll", right: 0, data: [...(detailed ? data!.detail!.map((c) => c.name) : ["Spéculateurs", "Commerciaux", "Petits porteurs"]), ...(px ? [priceName] : [])] },
-      grid: [{ left: 56, right: 56, top: 34, height: "52%" }, { left: 56, right: 56, top: "72%", height: "18%" }],
-      xAxis: [
-        { type: "category", data: dates, ...AXIS, axisLabel: { show: false } },
-        { type: "category", data: dates, gridIndex: 1, ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: string) => v.slice(2, 7) } },
-      ],
+      tooltip: { ...TOOLTIP, valueFormatter: (v: number) => (v == null ? "n.d." : Math.abs(v) > 1000 ? fmtCompact(v) : fmtNum(v, 2)) },
+      title: { text: "Positions ouvertes", left: 0, top: "69%", padding: 0, textStyle: { color: T.mute, fontSize: 12, fontWeight: 500, fontFamily: T.font } },
+      grid: [{ left: 58, right: 54, top: 10, height: "56%" }, { left: 58, right: 54, top: "76%", height: "15%" }],
+      xAxis: [{ ...time, axisLabel: { show: false } }, { ...time, gridIndex: 1 }],
       yAxis: [
-        { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(v) } },
-        { type: "value", ...AXIS, splitLine: { show: false }, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => v.toLocaleString("fr-FR") }, scale: true, inverse: px?.inverse },
-        { type: "value", gridIndex: 1, ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(v) } },
+        { type: "value", ...AXIS, splitNumber: 4, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(v) } },
+        { type: "value", ...AXIS, splitNumber: 4, splitLine: { show: false }, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => v.toLocaleString("fr-FR") }, scale: true, inverse: px?.inverse },
+        { type: "value", gridIndex: 1, ...AXIS, scale: true, splitNumber: 2, axisLabel: { ...AXIS.axisLabel, showMinLabel: false, formatter: (v: number) => fmtCompact(v) } },
       ],
+      axisPointer: { link: [{ xAxisIndex: "all" }] },
       dataZoom: [{ type: "inside", xAxisIndex: [0, 1], zoomOnMouseWheel: "ctrl" }],
       series: [
-        ...(detailed ? data!.detail!.map((c, i) => ({
-          name: c.name, type: "line", data: hist.map((h) => (h.cats ? h.cats[i][0] - h.cats[i][1] : null)), showSymbol: false, connectNulls: true,
-          lineStyle: { width: i === 0 ? 2 : 1.4, color: SERIES[i], type: i === 3 ? "dashed" : "solid" }, itemStyle: { color: SERIES[i] },
-          ...(i === 0 ? { markLine: { silent: true, symbol: "none", data: [{ yAxis: 0 }], lineStyle: { color: T.line2, type: "solid" }, label: { show: false } } } : {}),
-        })) : []),
-        ...(detailed ? [] : [{ name: "Spéculateurs", type: "line", data: hist.map((h) => h.specNet), showSymbol: false, lineStyle: { width: 2, color: SERIES[0] }, itemStyle: { color: SERIES[0] },
-          markLine: { silent: true, symbol: "none", data: [{ yAxis: 0 }], lineStyle: { color: T.line2, type: "solid" }, label: { show: false } } },
-        { name: "Commerciaux", type: "line", data: hist.map((h) => h.commNet), showSymbol: false, lineStyle: { width: 1.6, color: SERIES[1] }, itemStyle: { color: SERIES[1] } },
-        { name: "Petits porteurs", type: "line", data: hist.map((h) => h.smallNet), showSymbol: false, lineStyle: { width: 1.4, color: SERIES[2] }, itemStyle: { color: SERIES[2] } }]),
-        ...(px ? [{ name: priceName, type: "line", yAxisIndex: 1, data: priceSeries, showSymbol: false, lineStyle: { width: 1.2, color: T.fg, opacity: 0.45 }, itemStyle: { color: T.fg } }] : []),
-        { name: "Positions ouvertes", type: "bar", xAxisIndex: 1, yAxisIndex: 2, data: hist.map((h) => h.oi), itemStyle: { color: alpha(T.mute, 0.4) }, barWidth: "60%" },
+        ...(detailed
+          ? data!.detail!.map((c, i) => line(c.name, SERIES[i], at((h) => (h.cats ? h.cats[i][0] - h.cats[i][1] : null)), i ? {} : main))
+          : [line("Spéculateurs", SERIES[0], at((h) => h.specNet), main), line("Commerciaux", SERIES[1], at((h) => h.commNet)), line("Petits porteurs", SERIES[2], at((h) => h.smallNet))]),
+        ...(px ? [line("Prix", PRICE_LINE, priceSeries.map((v, i) => [dates[i], v]), { yAxisIndex: 1, lineStyle: { width: 1.2, color: PRICE_LINE, type: "dashed" } })] : []),
+        line("Positions ouvertes", T.mute, at((h) => h.oi), { xAxisIndex: 1, yAxisIndex: 2, areaStyle: { color: alpha(T.mute, 0.25) } }),
       ],
     };
   }, [hist, price, px, detailed, data]);
 
   const lsOption = useMemo(() => {
-    const h = (data?.history || []).slice(-26);
+    const h = weekly(data?.history || []).slice(-26);
     const fund = detailed;
     return {
       tooltip: { ...TOOLTIP, valueFormatter: (v: number) => fmtCompact(Math.abs(v)) },
-      grid: { left: 50, right: 12, top: 10, bottom: 24 },
-      xAxis: { type: "category", data: h.map((x) => x.date.slice(5)), ...AXIS },
-      yAxis: { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(v) } },
+      grid: { left: 50, right: 4, top: 10, bottom: 24 },
+      xAxis: { type: "category", data: h.map((x) => dayTick(x.date)), ...AXIS, axisLabel: { ...AXIS.axisLabel, hideOverlap: true } },
+      yAxis: { type: "value", ...AXIS, splitNumber: 3, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(Math.abs(v)) } },
       series: [
-        { name: "Longs", type: "bar", stack: "s", data: h.map((x) => (fund ? x.cats?.[0][0] ?? null : x.specLong)), itemStyle: { color: alpha(T.up, 0.75) } },
-        { name: "Shorts", type: "bar", stack: "s", data: h.map((x) => (fund ? (x.cats ? -x.cats[0][1] : null) : -x.specShort)), itemStyle: { color: alpha(T.down, 0.75) } },
+        { name: "Achats", type: "bar", stack: "s", data: h.map((x) => (fund ? x.cats?.[0][0] ?? null : x.specLong)), itemStyle: { color: alpha(T.up, 0.75) } },
+        { name: "Ventes", type: "bar", stack: "s", data: h.map((x) => (fund ? (x.cats ? -x.cats[0][1] : null) : -x.specShort)), itemStyle: { color: alpha(T.down, 0.75) } },
       ],
     };
   }, [data, detailed]);
@@ -294,12 +273,14 @@ function CotDetail({ id }: { id: string }) {
   if (error) return <Panel><div className="pt-5"><ErrorState error={error} /></div></Panel>;
   if (!data) return <Panel><Skeleton className="mt-5 h-[640px]" /></Panel>;
   const l = data.latest;
-  const cats: { name: string; long: number; short: number; net: number; change?: number; index?: number }[] = detailed
+  const prev = weekly(data.history).at(-2);
+  const place = (f: (h: CotPoint) => number) => { const v = since(data.history, YEARS_3).map(f), lo = Math.min(...v), hi = Math.max(...v); return hi === lo ? 50 : ((f(l) - lo) / (hi - lo)) * 100; };
+  const cats: { name: string; long: number; short: number; net: number; change?: number; index: number }[] = detailed
     ? data.detail!.map((c) => ({ name: c.name, long: c.long, short: c.shortPos, net: c.net, change: c.change, index: c.index }))
     : [
       { name: "Spéculateurs", long: l.specLong, short: l.specShort, net: l.specNet, change: data.weekChange, index: data.cotIndex },
-      { name: "Commerciaux", long: l.commLong, short: l.commShort, net: l.commNet, index: data.commIndex },
-      { name: "Petits porteurs", long: l.smallLong, short: l.smallShort, net: l.smallNet },
+      { name: "Commerciaux", long: l.commLong, short: l.commShort, net: l.commNet, change: prev && l.commNet - prev.commNet, index: data.commIndex },
+      { name: "Petits porteurs", long: l.smallLong, short: l.smallShort, net: l.smallNet, change: prev && l.smallNet - prev.smallNet, index: place((h) => h.smallNet) },
     ];
   return (
     <section className="flex flex-col">
@@ -314,13 +295,19 @@ function CotDetail({ id }: { id: string }) {
           ? <Meter compact value={data.fundIndex} min={0} max={100} label={data.detail![0].name} />
           : <Meter compact value={data.commIndex} min={0} max={100} label="Commerciaux" />}
       </div>
-      <div className="mt-2 flex flex-wrap justify-between gap-x-4 px-3">
+      <div className="mt-2 flex flex-wrap justify-between gap-x-4 gap-y-2 px-5">
         {data.detail && <Segmented value={view} onChange={setView} size="xs" options={[{ value: "legacy", label: "Rapport classique" }, { value: "detail", label: "Rapport détaillé" }]} />}
         <Segmented value={range} onChange={setRange} size="xs" options={[{ value: "52", label: "1 an" }, { value: "104", label: "2 ans" }, { value: "156", label: "3 ans" }, { value: "all", label: "5 ans" }]} />
       </div>
-      <div className="px-3 pt-3"><EChart option={option} height={360} /></div>
+      <div className="px-5 pt-3">
+        <p className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-dim">
+          {cats.map((c, i) => <span key={c.name} className="flex items-center gap-2"><i className="h-[3px] w-3.5 rounded-full" style={{ background: SERIES[i] }} />{c.name}</span>)}
+          {px && <span className="flex items-center gap-2"><i className="w-3.5 border-t-2 border-dashed" style={{ borderColor: PRICE_LINE }} />{px.inverse ? "Prix, échelle inversée" : "Prix, échelle de droite"}</span>}
+        </p>
+        <EChart option={option} height={360} className="mt-2" />
+      </div>
       <table className="data mt-2">
-        <thead><tr className="border-t border-line text-left"><th>Contrats</th><th className="hidden text-right sm:table-cell">Achats</th><th className="hidden text-right sm:table-cell">Ventes</th><th className="text-right">Net</th><th className="text-right">Semaine</th><th className="text-right">Index</th></tr></thead>
+        <thead><tr className="border-t border-line text-left"><th>Contrats</th><th className="hidden text-right sm:table-cell">Achats</th><th className="hidden text-right sm:table-cell">Ventes</th><th className="text-right">Net</th><th className="text-right">7 jours</th><th className="text-right">Index</th></tr></thead>
         <tbody>
           {cats.map((c, i) => (
             <tr key={c.name}>
@@ -328,16 +315,16 @@ function CotDetail({ id }: { id: string }) {
               <td className="hidden text-right text-dim sm:table-cell">{fmtCompact(c.long)}</td>
               <td className="hidden text-right text-dim sm:table-cell">{fmtCompact(c.short)}</td>
               <td className={clsx("text-right font-semibold", tone(c.net))}>{fmtSigned(c.net)}</td>
-              <td className={clsx("text-right", tone(c.change))}>{c.change == null ? "" : fmtSigned(c.change)}</td>
-              <td className="text-right">{c.index == null ? "" : Math.round(c.index)}</td>
+              <td className={clsx("text-right", tone(c.change))}>{c.change == null ? "n.d." : fmtSigned(c.change)}</td>
+              <td className="text-right">{Math.round(c.index)}</td>
             </tr>
           ))}
-          <tr><td className="text-dim">Positions ouvertes</td><td className="hidden sm:table-cell" /><td className="hidden sm:table-cell" /><td className="text-right">{fmtCompact(l.oi)}</td><td className={clsx("text-right", tone(data.oiChange))}>{fmtSigned(data.oiChange)}</td><td /></tr>
+          <tr><td className="text-dim">Positions ouvertes</td><td className="hidden sm:table-cell" /><td className="hidden sm:table-cell" /><td className="text-right">{fmtCompact(l.oi)}</td><td className="text-right text-dim">{fmtSigned(data.oiChange)}</td><td /></tr>
         </tbody>
       </table>
-      <div className="border-t border-line px-5 pb-2 pt-4">
-        <p className="font-semibold">Achats et ventes {detailed ? `(${data.detail![0].name.toLowerCase()})` : "des spéculateurs"}, 26 dernières semaines</p>
-        <div className="-mx-2 pt-1"><EChart option={lsOption} height={190} /></div>
+      <div className="flex min-h-64 flex-1 flex-col border-t border-line px-5 pb-3 pt-4">
+        <p className="font-semibold">Achats et ventes {detailed ? `(${data.detail![0].name.toLowerCase()})` : "des spéculateurs"}, sur six mois</p>
+        <EChart option={lsOption} height="auto" className="mt-1 min-h-[190px] flex-1" />
       </div>
     </section>
   );
@@ -359,8 +346,8 @@ function SmartMoney({ data, sel, onSelect }: { data: Row[] | undefined; sel: str
   const anyDetail = (data || []).some((r) => r.fundIndex != null);
   if (data && !anyDetail) return null;
   return (
-    <Panel title="Où sont les fonds ?" subtitle="Place de la position nette des fonds dans sa fourchette de 3 ans, et variation de la semaine en contrats"
-      right={<Segmented value={g} onChange={setG} size="xs" options={SM_GROUPS.map(({ value, label }) => ({ value, label }))} />}>
+    <Panel title="Où sont les fonds ?" subtitle="Place de la position nette des fonds dans sa fourchette de 3 ans, et variation sur 7 jours en contrats"
+      right={<Segmented scroll value={g} onChange={setG} size="xs" options={SM_GROUPS.map(({ value, label }) => ({ value, label }))} />}>
       {!data ? <Skeleton className="h-40" /> : (
         <div className="grid gap-x-12 md:grid-cols-2">
           {rows.map((r) => (
@@ -392,34 +379,36 @@ function exportCsv(rows: Row[]) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-// Synthèse automatique du rapport : plus gros achats et ventes des fonds, séries, extrêmes, biais sur le dollar
+/** Le rapport en quatre faits : plus gros achat et plus grosse vente des fonds, plus longue série, dollar */
 function Brief({ data, onSelect }: { data: Row[]; onSelect: (id: string) => void }) {
   const items = useMemo(() => {
-    const out: { id?: string; tone: "up" | "down" | "neutral"; text: string }[] = [];
-    // Variation rapportée à l'open interest, pour comparer des marchés de tailles différentes
-    const flow = (r: Row) => (r.fundChange ?? r.weekChange) / Math.max(1, r.latest.oi);
+    const out: { id?: string; label: string; name: string; note: string; tone: "up" | "down" | "neutral" }[] = [];
+    // Variation rapportée aux positions ouvertes, pour comparer des marchés de tailles différentes
+    const move = (r: Row) => r.fundChange ?? r.weekChange;
+    const flow = (r: Row) => move(r) / Math.max(1, r.latest.oi);
     const byFlow = [...data].sort((a, b) => flow(b) - flow(a));
     const buy = byFlow[0], sell = byFlow.at(-1);
-    const who = (r: Row) => (r.fundChange != null ? "des fonds" : "des spéculateurs");
-    if (buy && flow(buy) > 0) out.push({ id: buy.market.id, tone: "up", text: `Plus gros achat ${who(buy)} : ${buy.market.name} (${fmtSigned(buy.fundChange ?? buy.weekChange)} contrats)` });
-    if (sell && flow(sell) < 0) out.push({ id: sell.market.id, tone: "down", text: `Plus grosse vente ${who(sell)} : ${sell.market.name} (${fmtSigned(sell.fundChange ?? sell.weekChange)} contrats)` });
+    if (buy && flow(buy) > 0) out.push({ id: buy.market.id, tone: "up", label: "Plus gros achat des fonds", name: buy.market.name, note: `${fmtSigned(move(buy))} contrats en 7 jours` });
+    if (sell && flow(sell) < 0) out.push({ id: sell.market.id, tone: "down", label: "Plus grosse vente des fonds", name: sell.market.name, note: `${fmtSigned(move(sell))} contrats en 7 jours` });
     const streak = [...data].sort((a, b) => Math.abs(b.streak) - Math.abs(a.streak))[0];
-    if (streak && Math.abs(streak.streak) >= 3) out.push({ id: streak.market.id, tone: streak.streak > 0 ? "up" : "down", text: `${streak.market.name} : ${Math.abs(streak.streak)} semaines de suite ${streak.streak > 0 ? "à l'achat" : "à la vente"}` });
+    if (streak && Math.abs(streak.streak) >= 3) out.push({ id: streak.market.id, tone: streak.streak > 0 ? "up" : "down", label: "Plus longue série", name: streak.market.name, note: `${Math.abs(streak.streak)} semaines de suite ${streak.streak > 0 ? "à l'achat" : "à la vente"}` });
     const fx = data.filter((r) => r.market.group === "Devises" && !["DXY", "MXN"].includes(r.market.id));
-    const idx = (r: Row) => r.fundIndex ?? r.cotIndex;
     if (fx.length) {
-      const longs = fx.filter((r) => idx(r) > 50).length;
-      out.push({ tone: longs > fx.length / 2 ? "down" : longs < fx.length / 2 ? "up" : "neutral", text: `Dollar : les fonds sont plus acheteurs que d'habitude sur ${longs} devise${longs > 1 ? "s" : ""} sur ${fx.length} (biais ${longs > fx.length / 2 ? "baissier" : longs < fx.length / 2 ? "haussier" : "neutre"} USD)` });
+      const longs = fx.filter((r) => (r.fundIndex ?? r.cotIndex) > 50).length;
+      const up = longs < fx.length / 2, down = longs > fx.length / 2;
+      out.push({ id: data.some((r) => r.market.id === "DXY") ? "DXY" : undefined, tone: up ? "up" : down ? "down" : "neutral", label: "Dollar vu par les fonds", name: up ? "Biais haussier" : down ? "Biais baissier" : "Neutre", note: `Acheteurs sur ${longs} autre${longs > 1 ? "s" : ""} devise${longs > 1 ? "s" : ""} sur ${fx.length}` });
     }
-    const ext = data.filter((r) => r.cotIndex >= 90 || r.cotIndex <= 10).length;
-    if (ext) out.push({ tone: "neutral", text: `${ext} marché${ext > 1 ? "s" : ""} en positionnement extrême` });
     return out;
   }, [data]);
   return (
-    <ul className="mt-3 space-y-1">
-      {items.map((it, i) => (
-        <li key={i}>
-          <button disabled={!it.id} onClick={() => it.id && onSelect(it.id)} className={clsx("text-left leading-snug enabled:hover:text-accent", i < 2 ? "text-[19px] font-semibold" : "text-[15px] text-dim")}>{it.text}</button>
+    <ul className="-mx-3 mt-3 grid grid-cols-2 gap-y-3 lg:grid-cols-4">
+      {items.map((it) => (
+        <li key={it.label}>
+          <button disabled={!it.id} onClick={() => it.id && onSelect(it.id)} className="h-full w-full rounded-lg px-3 py-1.5 text-left transition-colors enabled:hover:bg-panel-2">
+            <span className="block text-[13px] text-mute">{it.label}</span>
+            <span className="mt-1 block text-[20px] font-semibold leading-tight sm:text-[22px]">{it.name}</span>
+            <span className={clsx("num mt-1 block text-[14px] leading-snug", it.tone === "up" ? "text-up" : it.tone === "down" ? "text-down" : "text-dim")}>{it.note}</span>
+          </button>
         </li>
       ))}
     </ul>

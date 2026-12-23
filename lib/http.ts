@@ -48,9 +48,10 @@ export async function fetchJson<T>(url: string, revalidate = 60, timeoutMs = 120
   return JSON.parse(await fetchText(url, revalidate, timeoutMs)) as T;
 }
 
-export function json(data: unknown, sMaxAge = 30, swr = sMaxAge * 10) {
+/** Une donnée périmée n'est resservie qu'un court moment pendant sa mise à jour, ou si la source tombe. */
+export function json(data: unknown, sMaxAge = 30, swr = Math.min(sMaxAge * 2, 300)) {
   return Response.json(data, {
-    headers: { "Cache-Control": `public, s-maxage=${sMaxAge}, stale-while-revalidate=${swr}` },
+    headers: { "Cache-Control": `public, s-maxage=${sMaxAge}, stale-while-revalidate=${swr}, stale-if-error=3600` },
   });
 }
 

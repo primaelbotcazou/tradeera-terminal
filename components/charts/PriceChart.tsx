@@ -14,7 +14,7 @@ import { EventGlyph, bubbleTone } from "./EventBubble";
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume?: number }
 
 /** Événements proches à l'écran, réunis sous un seul repère */
-interface Cluster { id: string; x: number; y: number | null; tip: number; below: boolean; items: ChartEvent[]; xs: Record<string, number>; upcoming: boolean }
+interface Cluster { id: string; kind: ChartEvent["kind"]; x: number; y: number | null; tip: number; below: boolean; items: ChartEvent[]; xs: Record<string, number>; upcoming: boolean }
 
 // L'axe du temps de lightweight-charts est en UTC : en intraday, on décale chaque bougie de l'écart
 // du fuseau du navigateur pour afficher l'heure locale (heure de Paris), comme TradingView.
@@ -32,7 +32,7 @@ const KIND_RANK = { eco: 2, trump: 1, news: 0 } as const;
 const rank = (e: ChartEvent) => e.impact * 10 + KIND_RANK[e.kind];
 
 export default function PriceChart({
-  candles, events = NO_EVENTS, selectedId, focusId, assetName, height = 420, digits = 2, live, showVolume = true, intraday = false, onEventClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false, onBar, sessions = false, levels = NO_LEVELS,
+  candles, events = NO_EVENTS, selectedId, focusId, assetName, height = 420, digits = 2, live, showVolume = true, intraday = false, onEventClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false, onBar, sessions = false, levels = NO_LEVELS, dayUp,
 }: {
   candles: Candle[];
   /** Publications, actualités et posts à poser sous les bougies ; le détail s'ouvre au survol */
@@ -54,6 +54,7 @@ export default function PriceChart({
   countdown?: boolean; // compte à rebours de clôture de la bougie, sous l'étiquette du dernier prix
   sessions?: boolean; // séances de Tokyo, Londres et New York en fond (intraday)
   levels?: Level[]; // niveaux de référence, en pointillés sous les bougies
+  dayUp?: boolean; // sens de la journée : couleur de l'étiquette du dernier prix
   onBar?: (bar: Candle) => void; // bougie en cours, après chaque tick (légende OHLC)
 }) {
   const el = useRef<HTMLDivElement>(null);
@@ -131,18 +132,19 @@ export default function PriceChart({
         x = lastX == null ? null : lastX + ((e.time - last) / step) * spacing;
       }
       if (x == null || x < 14 || x > width - axisW - 8) continue;
-      const g = out[out.length - 1];
+      // On ne réunit que des événements de même nature : une bulle dit toujours de quoi elle parle
+      const g = out.findLast((k) => k.kind === e.kind);
       if (g && x - g.x < 16 + 8 * g.items[0].tag.length) { g.items.push(e); g.xs[e.id] = x; g.upcoming &&= e.time * 1000 > Date.now(); }
-      else out.push({ id: e.id, x, y: null, tip: 0, below: false, items: [e], xs: { [e.id]: x }, upcoming: e.time * 1000 > Date.now() });
+      else out.push({ id: e.id, kind: e.kind, x, y: null, tip: 0, below: false, items: [e], xs: { [e.id]: x }, upcoming: e.time * 1000 > Date.now() });
     }
     // La bulle se pose au-dessus de la bougie de l'événement principal (en dessous si le haut de l'écran est trop près)
     const spacing = ts.options().barSpacing, reach = Math.ceil(13 / spacing);
     const yOf = (p: number) => main.current?.priceToCoordinate(p) ?? null;
-    let prev: Cluster | null = null;
+    const placed: Cluster[] = [];
     for (const g of out) {
       g.items.sort((a, b) => rank(b) - rank(a) || b.time - a.time);
       g.id = g.items[0].id;
-      if (g.items[0].time >= last + step) { prev = null; continue; } // à venir : pas encore de bougie
+      if (g.items[0].time >= last + step) continue; // à venir : pas encore de bougie
       g.x = g.xs[g.id];
       const i = indexAt(g.items[0].time);
       const near = bars.slice(Math.max(0, i - reach), i + reach + 1);
@@ -152,9 +154,14 @@ export default function PriceChart({
       g.below = top - 34 < 66 && low + 40 < c.paneSize().height;
       g.tip = g.below ? tipLow : tipTop;
       g.y = g.below ? low + 12 : top - 34;
-      // Deux bulles voisines à la même hauteur : la seconde monte d'un cran
-      if (prev?.y != null && g.x - prev.x < 30 && Math.abs(g.y - prev.y) < 24) g.y = g.below ? prev.y + 25 : prev.y - 25;
-      prev = g;
+      // Deux bulles voisines ne se touchent jamais : la seconde s'écarte d'un cran, autant de fois qu'il faut
+      const room = (k: Cluster) => (k.items.length > 1 ? 36 : 28);
+      for (let n = 0; n < 6; n++) {
+        const hit = placed.find((k) => Math.abs(k.x - g.x) < (room(k) + room(g)) / 2 && Math.abs(k.y! - g.y!) < 25);
+        if (!hit) break;
+        g.y = g.below ? hit.y! + 26 : hit.y! - 26;
+      }
+      placed.push(g);
     }
     setClusters(out);
   }, [tx, step]);
@@ -240,7 +247,7 @@ export default function PriceChart({
     chart.current?.priceScale("right").applyOptions({ scaleMargins: { top: 0.2, bottom: showVolume && hasVol ? 0.24 : 0.12 } });
     if (line) (main.current as ISeriesApi<"Line">).setData(data.map((d) => ({ time: d.time, value: d.close })));
     else (main.current as ISeriesApi<"Candlestick">).setData(data);
-    vol.current?.setData(data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? alpha(T.up, 0.28) : alpha(T.down, 0.28) })));
+    vol.current?.setData(!hasVol ? [] : data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? alpha(T.up, 0.28) : alpha(T.down, 0.28) })));
     lastBar.current = { ...real[real.length - 1] };
     // Après un rechargement des bougies, on réapplique la dernière cotation temps réel si elle est plus récente
     if (liveRef.current) applyLive(liveRef.current);
@@ -257,8 +264,9 @@ export default function PriceChart({
   }, [candles, line, intraday, showVolume, tx]);
 
   useEffect(() => {
-    ma.current?.setData((overlay || []).map((o) => ({ time: tx(o.time) as UTCTimestamp, value: o.value })));
-  }, [overlay, tx]);
+    // Seulement aux heures des bougies affichées : un point de plus décalerait les séances du fond
+    ma.current?.setData((overlay || []).flatMap((o) => { const t = tx(o.time); return realOf.current.has(t) ? [{ time: t as UTCTimestamp, value: o.value }] : []; }));
+  }, [overlay, tx, candles]);
 
   useEffect(() => {
     const c = chart.current;
@@ -272,9 +280,16 @@ export default function PriceChart({
         extra.current.set(o.id, s);
       }
       let last = -Infinity;
-      s.setData(o.data.flatMap((d) => { const t = tx(d.time); if (t <= last) return []; last = t; return [{ time: t as UTCTimestamp, value: d.value }]; }));
+      s.setData(o.data.flatMap((d) => { const t = tx(d.time); if (t <= last || (realOf.current.size && !realOf.current.has(t))) return []; last = t; return [{ time: t as UTCTimestamp, value: d.value }]; }));
     }
-  }, [overlays, digits, intraday, line, showVolume, tx]);
+  }, [overlays, digits, intraday, line, showVolume, tx, candles]);
+
+  // L'étiquette du dernier prix a la couleur de la journée, comme la variation affichée en tête
+  const dayUpRef = useRef(dayUp);
+  dayUpRef.current = dayUp;
+  useEffect(() => {
+    if (!line && dayUp != null) main.current?.applyOptions({ priceLineColor: dayUp ? T.up : T.down });
+  }, [dayUp, digits, intraday, line, showVolume]);
 
   // L'échelle des prix se recalcule à l'image suivante : les bulles se posent juste après
   useEffect(() => { layoutEvents(); const t = setTimeout(layoutEvents, 60); return () => clearTimeout(t); }, [events, candles, height, layoutEvents]);
@@ -333,12 +348,13 @@ export default function PriceChart({
       const h = Math.floor(rem / 3600), m = Math.floor((rem % 3600) / 60), sec = rem % 60;
       const text = h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
       if (text !== lastText) { node.textContent = text; lastText = text; }
-      const key = `${Math.round(y)}|${w}|${b.close >= b.open}`;
+      const up = dayUpRef.current ?? b.close >= b.open;
+      const key = `${Math.round(y)}|${w}|${up}`;
       if (key !== lastKey) {
         lastKey = key;
         node.style.transform = `translateY(${Math.round(y) + 9}px)`;
         node.style.width = `${w}px`;
-        node.style.background = b.close >= b.open ? alpha(T.up, 0.45) : alpha(T.down, 0.45);
+        node.style.background = up ? alpha(T.up, 0.45) : alpha(T.down, 0.45);
         node.style.color = "#fff";
       }
       if (node.style.opacity !== "1") node.style.opacity = "1";
@@ -416,10 +432,10 @@ export default function PriceChart({
               <button {...act} className="pointer-events-auto absolute -translate-x-1/2 transition-transform duration-200 hover:scale-115" style={{ left: k.x, top: k.y, zIndex: on ? 10 : undefined }}>
                 {/* Moins d'une heure : la bulle émet une onde */}
                 {fresh && <span className={clsx("ping-soft absolute inset-0 rounded-full opacity-60", color)} />}
-                <span className={clsx("pop relative grid h-[22px] min-w-[22px] place-items-center rounded-full text-[11px] font-bold leading-none", e.kind === "eco" && "px-1.5", color)}>
+                <span className={clsx("pop relative flex h-[22px] min-w-[22px] items-center justify-center rounded-full text-[11px] font-bold leading-none", (e.kind === "eco" || more > 0) && "px-1.5", color)}>
                 <svg viewBox="0 0 10 6" width="10" height="6" className={clsx("absolute left-1/2 -translate-x-1/2", k.below ? "-top-[5px] rotate-180" : "-bottom-[5px]")} aria-hidden><path d="M0 0h10L5 6z" fill="var(--tip)" /></svg>
                 <EventGlyph kind={e.kind} tag={e.tag} />
-                {more > 0 && <span className="num absolute -right-2 -top-1.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-panel-3 px-0.5 text-[9.5px] font-semibold text-fg">{k.items.length}</span>}
+                {more > 0 && <span className="num pl-1 text-[11px]">{k.items.length}</span>}
                 </span>
               </button>
             </div>

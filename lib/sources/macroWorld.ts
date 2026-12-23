@@ -1,3 +1,4 @@
+import { releaseTtl } from "../releaseDates";
 import { cached, fetchJson, fetchText } from "../http";
 
 // Macro Pulse par pays : 8 économies du G10 (devises majeures).
@@ -5,7 +6,8 @@ import { cached, fetchJson, fetchText } from "../http";
 //  - OCDE, indicateurs économiques clés (inflation, chômage, taux courts, taux 10 ans) : une seule requête
 //  - OCDE, comptes nationaux trimestriels (croissance du PIB) : une seule requête
 //  - Eurostat (inflation zone euro et Suisse, chômage et PIB zone euro), plus à jour que l'OCDE pour ces zones
-//  - BCE (taux de dépôt) et BRI (inflation Japon) via DBnomics
+//  - BRI : taux directeur des huit banques centrales (jour par jour) et inflation mensuelle
+//  - Fed de New York : borne haute de la Fed. BCE (taux de dépôt) via DBnomics en secours
 // Pour chaque indicateur, la série la plus récente parmi les sources disponibles est retenue.
 
 export type Theme = "inflation" | "employment" | "growth" | "policy";
@@ -43,7 +45,7 @@ export const COUNTRIES: Country[] = [
 ];
 
 type Series = { points: Point[]; freq: "M" | "Q" | "D"; source: string };
-type Bag = Record<string, Partial<Record<"cpi" | "unemp" | "gdp" | "rate" | "y10", Series[]>>>;
+type Bag = Record<string, Partial<Record<"cpi" | "unemp" | "gdp" | "rate" | "policy" | "y10", Series[]>>>;
 
 const TTL = 3600 * 6;
 const start = (yearsBack: number) => `${new Date().getUTCFullYear() - yearsBack}-01`;
@@ -144,6 +146,45 @@ async function eurostat(bag: Bag) {
   if (failed) throw failed.reason;
 }
 
+const BIS_AREA: Record<string, string> = { US: "US", XM: "EA", GB: "GB", JP: "JP", CA: "CA", AU: "AU", CH: "CH", NZ: "NZ" };
+
+/** Séries de la BRI (`detail=dataonly` retire les notes, qui contiennent des virgules et des retours à la ligne). */
+async function bisSeries(flow: string, key: string, from: string): Promise<Record<string, Point[]>> {
+  const rows = parseCsv(await fetchText(`https://stats.bis.org/api/v1/data/${flow}/${key}?startPeriod=${from}&detail=dataonly&format=csv`, TTL, 20000));
+  const out: Record<string, Point[]> = {};
+  for (const r of rows) {
+    const id = BIS_AREA[r.REF_AREA], value = Number(r.OBS_VALUE);
+    if (id && /^\d{4}-\d{2}/.test(r.TIME_PERIOD ?? "") && r.OBS_VALUE !== "" && isFinite(value)) (out[id] ??= []).push({ period: r.TIME_PERIOD, value });
+  }
+  for (const pts of Object.values(out)) pts.sort((a, b) => a.period.localeCompare(b.period));
+  if (!Object.keys(out).length) throw new Error("BRI : réponse vide");
+  return out;
+}
+
+async function bis(bag: Bag) {
+  const areas = Object.keys(BIS_AREA).join("+");
+  const recent = new Date(Date.now() - 75 * 864e5).toISOString().slice(0, 10);
+  const [monthly, daily, cpi, fed] = await Promise.allSettled([
+    bisSeries("WS_CBPOL", `M.${areas}`, start(4)), bisSeries("WS_CBPOL", `D.${areas}`, recent), bisSeries("WS_LONG_CPI", `M.${areas}.771`, start(4)), fedUpper(),
+  ]);
+  if (cpi.status === "fulfilled") for (const [id, points] of Object.entries(cpi.value)) ((bag[id] ??= {}).cpi ??= []).push({ points, freq: "M", source: "BRI" });
+  if (monthly.status === "fulfilled") for (const c of COUNTRIES) {
+    // Mois clos, puis le dernier relevé journalier : une décision de ce mois-ci se voit tout de suite
+    const m = new Map((monthly.value[c.id] ?? []).map((p) => [p.period, p.value]));
+    if (daily.status === "fulfilled") for (const p of daily.value[c.id] ?? []) m.set(p.period.slice(0, 7), p.value);
+    // La BRI donne le milieu de la fourchette de la Fed ; on affiche la borne haute, comme tout le monde
+    if (c.id === "US") { for (const [k, v] of m) m.set(k, v + 0.125); if (fed.status === "fulfilled") m.set(fed.value.period, fed.value.value); }
+    if (m.size) (bag[c.id] ??= {}).policy = [{ points: [...m].sort(([a], [b]) => a.localeCompare(b)).map(([period, value]) => ({ period, value })), freq: "M", source: "BRI" }];
+  }
+  const failed = [monthly, cpi].find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+  if (failed) throw failed.reason;
+}
+
+async function fedUpper(): Promise<Point> {
+  const d = await fetchJson<{ refRates: { effectiveDate: string; targetRateTo: number }[] }>("https://markets.newyorkfed.org/api/rates/unsecured/effr/last/1.json", 3600, 10000);
+  return { period: d.refRates[0].effectiveDate.slice(0, 7), value: d.refRates[0].targetRateTo };
+}
+
 async function dbnomics(bag: Bag) {
   type D = { series: { docs: { period: string[]; value: (number | string)[] }[] } };
   const one = async (code: string) => {
@@ -239,9 +280,9 @@ function pairs(countries: CountryMacro[]): PairBias[] {
 }
 
 export async function getWorldMacro(): Promise<WorldMacro> {
-  return cached("macro:world", 3600, async () => {
+  return cached("macro:world", releaseTtl(3600, 600), async () => {
     const bag: Bag = {};
-    const jobs: [string, (b: Bag) => Promise<void>][] = [["OCDE indicateurs", oecdKei], ["OCDE PIB", oecdGdp], ["Eurostat", eurostat], ["DBnomics", dbnomics]];
+    const jobs: [string, (b: Bag) => Promise<void>][] = [["OCDE indicateurs", oecdKei], ["OCDE PIB", oecdGdp], ["Eurostat", eurostat], ["BRI", bis], ["DBnomics", dbnomics]];
     const res = await Promise.allSettled(jobs.map(([, f]) => f(bag)));
     const errors = res.flatMap((r, i) => (r.status === "rejected" ? [`${jobs[i][0]} : ${(r.reason as Error).message}`] : []));
     const countries: CountryMacro[] = COUNTRIES.map((c) => {
@@ -250,7 +291,7 @@ export async function getWorldMacro(): Promise<WorldMacro> {
         inflation: pick(b.cpi, 3),
         unemployment: pick(b.unemp, 6),
         growth: pick(b.gdp, 3),
-        rate: pick(b.rate, 6),
+        rate: pick(b.policy, 6) ?? pick(b.rate, 6),
         yield10: pick(b.y10, 3),
       };
       const scores = score(ind);

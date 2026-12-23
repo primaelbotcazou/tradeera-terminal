@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const cells = await getHeatmap();
-    return json({ cells, strength: { d1: currencyStrength(cells, "d1"), w1: currencyStrength(cells, "w1"), m1: currencyStrength(cells, "m1") } }, 30);
+    return json({ cells, strength: { d1: currencyStrength(cells, "d1"), w1: currencyStrength(cells, "w1"), m1: currencyStrength(cells, "m1") } }, 5);
   } catch (e) {
     return jsonError(e);
   }

@@ -70,9 +70,9 @@ export function enrichAgenda(rows: AgendaRaw[]): AgendaEvent[] {
   }).sort((a, b) => (a.date === b.date ? (a.at ?? 0) - (b.at ?? 0) : a.date.localeCompare(b.date)));
 }
 
-/** Date du jour à New York (YYYY-MM-DD) : l'agenda est publié en heure de New York. */
-export function nyToday(now = new Date()) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(now);
+/** Date (AAAA-MM-JJ) d'un instant dans un fuseau : une apparition de 22 h à New York tombe le lendemain à Paris. */
+export function dateIn(tz: string, ms = Date.now()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(ms);
 }
 
 // --- Risque du jour ------------------------------------------------------------------------
@@ -82,9 +82,9 @@ export interface DayRisk { score: number; level: "Faible" | "Moyen" | "Élevé";
 
 const MARKET_WORDS = /\b(tariff|tariffs|china|chinese|fed|powell|trade|rates?)\b/i;
 
-/** Score de risque « titres » du jour, transparent : points par type d'événement et par titre à fort impact. */
-export function dayRisk(agenda: AgendaEvent[], feed: FeedRaw[], day = nyToday()): DayRisk {
-  const today = agenda.filter((e) => e.date === day);
+/** Risque de titres pour les prochaines 24 h, transparent : points par apparition prévue et par titre à fort impact récent. */
+export function dayRisk(agenda: AgendaEvent[], feed: FeedRaw[]): DayRisk {
+  const now = Date.now(), today = agenda.filter((e) => e.at != null && e.at > now && e.at < now + 24 * 3600e3);
   const parts: RiskPart[] = [];
   const add = (label: string, n: number, each: number, cap: number) => { if (n > 0) parts.push({ label: `${label} × ${n}`, points: Math.min(cap, n * each) }); };
   add("Apparitions filmées", today.filter((e) => e.filmed).length, 12, 36);

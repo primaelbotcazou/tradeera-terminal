@@ -5,10 +5,10 @@ import { T, alpha } from "@/lib/theme";
 import { fmtNum, fmtPct, tone } from "@/lib/format";
 
 export interface ReactionPoint { id: string; date: string; display: string; pct: number; side: "hawkish" | "dovish" | "neutral"; when?: string }
-export interface ReactionRow { kind: string; label: string; next?: string; amplitude: number | null; hawk: number | null; dove: number | null; points: ReactionPoint[] }
+export interface ReactionRow { kind: string; label: string; next?: string; amplitude: number | null; hawk: number | null; dove: number | null; hawkN?: number; doveN?: number; points: ReactionPoint[] }
 
 type Sides = Record<ReactionPoint["side"], { color: string; label: string }>;
-const SIDE: Sides = { hawkish: { color: T.accent, label: "Chiffre pro-dollar" }, dovish: { color: T.gold, label: "Chiffre anti-dollar" }, neutral: { color: T.mute, label: "Sans surprise" } };
+const SIDE: Sides = { hawkish: { color: T.accent, label: "Chiffre pro-dollar" }, dovish: { color: T.gold, label: "Chiffre anti-dollar" }, neutral: { color: T.mute, label: "Inchangé" } };
 
 /** Chaque publication est un point, placé selon ce que le prix a fait ce jour-là. La bande grise est une journée ordinaire. */
 export default function ReactionStrip({ rows, ordinary, selected, onSelect, sides = SIDE, cols = ["Pro-dollar", "Anti-dollar"] }: {
@@ -21,7 +21,12 @@ export default function ReactionStrip({ rows, ordinary, selected, onSelect, side
   const at = (v: number) => `${50 + (v / max) * 50}%`;
   const step = [2, 1, 0.5, 0.2, 0.1, 0.05, 0.02].find((x) => max / x >= 1.6) ?? 0.01;
   const ticks = Array.from({ length: Math.floor(max / step) * 2 + 1 }, (_, i) => (i - Math.floor(max / step)) * step);
-  const grid = "grid grid-cols-[1fr_auto] gap-x-5 sm:grid-cols-[11.5rem_1fr_4.5rem_4.5rem] items-center px-5";
+  const both = [rows.some((r) => r.hawk != null), rows.some((r) => r.dove != null)];
+  const grid = clsx("grid grid-cols-[1fr_auto] gap-x-5 items-center px-5", both[0] && both[1] ? "sm:grid-cols-[14.5rem_1fr_5rem_5rem]" : both[0] || both[1] ? "sm:grid-cols-[14.5rem_1fr_5rem]" : "sm:grid-cols-[14.5rem_1fr]");
+  // Une moyenne qui tient dans la bande ordinaire n'est pas un signal : elle reste grise
+  const avg = (v: number | null, n?: number) => (
+    <span className={clsx("hidden text-right font-semibold leading-tight sm:block", v == null || Math.abs(v) < (ordinary ?? 0) ? "text-dim" : tone(v))}>{fmtPct(v)}{!!n && <span className="block text-[12px] font-normal text-mute">{n} fois</span>}</span>
+  );
   const point = rows.flatMap((r) => r.points.map((p) => ({ p, r }))).find((x) => x.p.id === (hot ?? selected));
 
   return (
@@ -34,7 +39,7 @@ export default function ReactionStrip({ rows, ordinary, selected, onSelect, side
         ))}
       </div>
       <div className={clsx(grid, "pb-1 text-[12.5px] text-mute")}>
-        <span className="max-sm:hidden" /><span className="max-sm:hidden" /><span className="hidden text-right sm:block">{cols[0]}</span><span className="hidden text-right sm:block">{cols[1]}</span>
+        <span className="max-sm:hidden" /><span className="max-sm:hidden" />{both[0] && <span className="hidden text-right sm:block">{cols[0]}</span>}{both[1] && <span className="hidden text-right sm:block">{cols[1]}</span>}
       </div>
       {rows.map((r) => (
         <div key={r.kind} className={clsx(grid, "border-t border-line py-1.5")}>
@@ -55,8 +60,8 @@ export default function ReactionStrip({ rows, ordinary, selected, onSelect, side
               );
             })}
           </div>
-          <span className={clsx("hidden text-right font-semibold sm:block", tone(r.hawk))}>{r.hawk == null ? "" : fmtPct(r.hawk)}</span>
-          <span className={clsx("hidden text-right font-semibold sm:block", tone(r.dove))}>{r.dove == null ? "" : fmtPct(r.dove)}</span>
+          {both[0] && avg(r.hawk, r.hawkN)}
+          {both[1] && avg(r.dove, r.doveN)}
         </div>
       ))}
       <div className={clsx(grid, "border-t border-line pt-1 text-[12px] text-mute")}>

@@ -26,7 +26,7 @@ function Item({ q, live }: { q: QuoteDTO; live?: number }) {
 }
 
 export default function QuoteStrip() {
-  const { data } = useApi<QuoteDTO[]>("/api/quotes", 20);
+  const { data } = useApi<QuoteDTO[]>("/api/quotes", 5);
   const btc = useBinanceTrade("btcusdt");
   const eth = useBinanceTrade("ethusdt");
   return (

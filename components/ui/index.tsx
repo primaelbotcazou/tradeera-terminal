@@ -1,6 +1,7 @@
 "use client";
 import clsx from "clsx";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { fmtNum } from "@/lib/format";
 import { useTween } from "@/lib/useFlash";
 
 export type Tone = "up" | "down" | "gold" | "blue" | "neutral" | "violet";
@@ -27,8 +28,10 @@ export function Panel({ title, subtitle, right, children, className, bodyClass }
 }
 
 /** Choix exclusif : une plaque éclairée glisse sous l'option active. */
-export function Segmented<T extends string>({ value, options, onChange, size = "sm" }: {
+export function Segmented<T extends string>({ value, options, onChange, size = "sm", scroll }: {
   value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; size?: "sm" | "xs";
+  /** Longue liste : une seule ligne, qui défile si la place manque */
+  scroll?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [thumb, setThumb] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
@@ -44,17 +47,30 @@ export function Segmented<T extends string>({ value, options, onChange, size = "
     ro.observe(el);
     return () => ro.disconnect();
   }, [value, options.length]);
-  return (
-    <div ref={box} className="groove relative flex w-fit flex-wrap items-center !rounded-lg p-[3px]">
+  const bar = (
+    <div ref={box} className={clsx("groove relative flex items-center !rounded-lg p-[3px]", scroll ? "w-max" : "w-fit flex-wrap")}>
       {thumb && <span className="lit absolute rounded-md transition-all duration-300 ease-out" style={thumb} />}
       {options.map((o) => (
         <button key={o.value} onClick={() => onChange(o.value)} aria-pressed={value === o.value}
-          className={clsx("relative whitespace-nowrap rounded-md font-medium transition-colors", size === "sm" ? "px-3.5 py-1.5 text-[14px]" : "px-2.5 py-1 text-[13px]",
+          className={clsx("relative whitespace-nowrap rounded-md font-medium transition-colors max-lg:min-h-10", size === "sm" ? "px-3.5 py-1.5 text-[14px]" : "px-2.5 py-1 text-[13px]",
             value === o.value ? "text-white" : "text-mute hover:text-fg")}>
           {o.label}
         </button>
       ))}
     </div>
+  );
+  return scroll ? <div className="no-bar max-w-full overflow-x-auto">{bar}</div> : bar;
+}
+
+/** Choix multiple : une case cochée par option retenue. */
+export function Check({ on, onClick, children, className }: { on: boolean; onClick: () => void; children: ReactNode; className?: string }) {
+  return (
+    <button onClick={onClick} aria-pressed={on} className={clsx("flex items-center gap-1.5 whitespace-nowrap py-1 text-[13px] max-lg:min-h-10", on ? "text-fg" : "text-mute hover:text-dim", className)}>
+      <span className={clsx("grid h-3.5 w-3.5 shrink-0 place-items-center rounded-xs border", on ? "border-electric-2 bg-electric-2" : "border-line-2")}>
+        {on && <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#fff" strokeWidth="2"><path d="m2.5 6 2.5 2.5 4.5-5" /></svg>}
+      </span>
+      {children}
+    </button>
   );
 }
 
@@ -79,18 +95,18 @@ export function Rolling({ children, className }: { children: string; className?:
   );
 }
 
-/** Anneau de score sur 100 */
-export function Ring({ value, size = 42, tone, children }: { value: number; size?: number; tone?: "up" | "down" | "gold" | "neutral"; children?: ReactNode }) {
+/** Anneau d'intensité sur 100 : en or quand cela compte, gris sinon. Jamais en vert ou en rouge, réservés au sens du marché. */
+export function Ring({ value, size = 42, children }: { value: number; size?: number; children?: ReactNode }) {
   const v = useTween(value);
-  const t = tone ?? (value >= 50 ? "down" : value >= 25 ? "gold" : "neutral");
-  const c = t === "up" ? "var(--color-up)" : t === "down" ? "var(--color-down)" : t === "gold" ? "var(--color-gold)" : "var(--color-mute)";
+  const strong = value >= 25;
+  const c = strong ? "var(--color-gold)" : "var(--color-mute)";
   return (
     <span className="relative grid shrink-0 place-items-center" style={{ width: size, height: size }}>
-      <svg viewBox="0 0 40 40" className="absolute inset-0 -rotate-90" aria-hidden style={{ filter: `drop-shadow(0 0 5px color-mix(in srgb, ${c} 55%, transparent))` }}>
+      <svg viewBox="0 0 40 40" className="absolute inset-0 -rotate-90" aria-hidden style={value >= 50 ? { filter: `drop-shadow(0 0 6px color-mix(in srgb, ${c} 65%, transparent))` } : undefined}>
         <circle cx="20" cy="20" r="17" fill="none" stroke="rgb(6 8 24 / .6)" strokeWidth="4" />
-        <circle cx="20" cy="20" r="17" fill="none" stroke={c} strokeWidth="3" strokeLinecap="round" pathLength="100" strokeDasharray={`${Math.max(0.1, v)} 100`} />
+        <circle cx="20" cy="20" r="17" fill="none" stroke={c} strokeWidth={value >= 50 ? 4 : 3} strokeLinecap="round" pathLength="100" strokeDasharray={`${Math.max(0.1, v)} 100`} />
       </svg>
-      <span className="num relative font-semibold leading-none" style={{ color: t === "neutral" ? "var(--color-dim)" : "var(--color-fg)", fontSize: size * 0.34 }}>{children ?? Math.round(v)}</span>
+      <span className="num relative font-semibold leading-none" style={{ color: strong ? "var(--color-fg)" : "var(--color-dim)", fontSize: size * 0.34 }}>{children ?? Math.round(v)}</span>
     </span>
   );
 }
@@ -151,7 +167,7 @@ export function Sparkline({ data, width = 90, height = 26, className, color }: {
     <svg width={width} height={height} className={clsx("inline-block shrink-0", className)} viewBox={`0 0 ${width} ${height}`} aria-hidden>
       <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={c} stopOpacity=".32" /><stop offset="1" stopColor={c} stopOpacity="0" /></linearGradient></defs>
       <polygon points={`0,${height} ${pts} ${ex},${height}`} fill={`url(#${id})`} />
-      <polyline points={pts} fill="none" stroke={c} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" pathLength="1" strokeDasharray="1" style={{ animation: "draw 1s var(--ease-out)" }} />
+      <polyline points={pts} fill="none" stroke={c} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" pathLength="1" style={{ animation: "draw 1s var(--ease-out)" }} />
       <circle cx={ex} cy={ey} r="2" fill={c} />
     </svg>
   );
@@ -169,13 +185,13 @@ export function Meter({ value, min = -100, max = 100, label, sub, compact }: { v
     <div className="min-w-0">
       {label && <p className="truncate text-[13px] text-dim">{label}</p>}
       <p className={clsx("num font-semibold leading-none", compact ? "mt-1 text-[26px]" : "mt-1.5 text-[40px]", txt)}>
-        {min < 0 && value > 0 ? "+" : ""}{Math.round(shown)}
+        {min < 0 && value > 0 ? "+" : ""}{fmtNum(shown, 0)}
       </p>
       <div className="groove relative mt-3.5 h-2" role="img" aria-label={`${Math.round(value)} sur une échelle de ${min} à ${max}`}>
         <span className={clsx("absolute inset-y-0 rounded-full transition-all duration-700 ease-out", c)} style={{ left: `${Math.min(t, from) * 100}%`, width: `${Math.abs(t - from) * 100}%` }} />
         <span className="knob absolute -inset-y-[3px] w-1.5 transition-all duration-700 ease-out" style={{ left: `calc(${t * 100}% - 3px)` }} />
       </div>
-      <div className="num mt-2 flex justify-between text-[12px] text-mute"><span>{min}</span>{sub && <span className="truncate px-2">{sub}</span>}<span>{max}</span></div>
+      <div className="num mt-2 flex justify-between text-[12px] text-mute"><span>{fmtNum(min, 0)}</span>{sub && <span className="truncate px-2">{sub}</span>}<span>{max}</span></div>
     </div>
   );
 }

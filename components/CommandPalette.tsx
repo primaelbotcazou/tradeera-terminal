@@ -3,11 +3,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { selectAsset } from "@/lib/useAsset";
-import { INSTRUMENTS, CLASS_LABEL } from "@/lib/instruments";
+import { BY_ID, INSTRUMENTS, CLASS_LABEL } from "@/lib/instruments";
 
-export interface NavItem { href: string; label: string }
+export interface NavItem { href: string; label: string; code: string }
+interface Entry { key: string; label: string; sub: string; code: string; href: string; asset?: string }
 
-// Palette de recherche (⌘K / Ctrl+K) : modules et actifs
+/** Pages qui suivent l'actif choisi : « COT OR » ouvre la page sur cet actif. */
+const PER_ASSET = ["/chart", "/cot", "/macro", "/trump", "/seasonality"];
+const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f/]/g, "");
+
+// Barre de commande (⌘K, Ctrl+K ou la touche ` ) : pages, actifs, ou les deux avec un code court (« GP EURUSD »)
 export default function CommandPalette({ nav }: { nav: NavItem[] }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -18,6 +23,8 @@ export default function CommandPalette({ nav }: { nav: NavItem[] }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setOpen((o) => !o); }
+      const typing = (e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]");
+      if (e.key === "`" && !typing) { e.preventDefault(); setOpen(true); }
       if (e.key === "Escape") setOpen(false);
     };
     const onOpen = () => setOpen(true);
@@ -28,19 +35,22 @@ export default function CommandPalette({ nav }: { nav: NavItem[] }) {
   useEffect(() => { if (open) { setQ(""); setI(0); setTimeout(() => input.current?.focus(), 10); } }, [open]);
 
   const items = useMemo(() => {
-    const all = [
-      ...nav.map((n) => ({ key: n.href, label: n.label, sub: "Module", href: n.href })),
-      ...INSTRUMENTS.map((x) => ({ key: x.id, label: x.name, sub: CLASS_LABEL[x.cls], href: `/chart?s=${x.id}` })),
-    ];
-    const s = q.trim().toLowerCase();
-    return s ? all.filter((x) => `${x.label} ${x.sub} ${x.key}`.toLowerCase().includes(s)) : all;
+    const pages: Entry[] = nav.map((n) => ({ key: n.href, label: n.label, sub: "Page", code: n.code, href: n.href }));
+    const onPage = (n: NavItem): Entry[] => INSTRUMENTS.map((x) => ({ key: `${n.href}:${x.id}`, label: x.name, sub: n.label, code: `${n.code} ${x.id}`, href: n.href, asset: x.id }));
+    const words = plain(q).split(/\s+/).filter(Boolean);
+    const page = nav.find((n) => PER_ASSET.includes(n.href) && plain(n.code) === words[0]);
+    const chart = nav.find((n) => n.href === "/chart");
+    const pool = page && words.length > 1 ? onPage(page) : [...pages, ...(chart ? onPage(chart).map((x) => ({ ...x, sub: CLASS_LABEL[BY_ID[x.asset!].cls] })) : [])];
+    const rest = page && words.length > 1 ? words.slice(1) : words;
+    // Le nom ou le code qui commence par la saisie passe devant
+    const rank = (x: Entry) => (rest.length && (plain(x.label).startsWith(rest[0]) || plain(x.asset ?? x.code).startsWith(rest[0])) ? 0 : 1);
+    return pool.filter((x) => rest.every((w) => plain(`${x.label} ${x.sub} ${x.code}`).includes(w))).sort((x, y) => rank(x) - rank(y));
   }, [q, nav]);
 
-  const go = (href: string) => {
+  const go = (x: Entry) => {
     setOpen(false);
-    const asset = href.match(/^\/chart\?s=(.+)$/)?.[1];
-    if (asset) selectAsset(asset);
-    if (!asset || !window.location.pathname.endsWith("/chart")) router.push(href);
+    if (x.asset) selectAsset(x.asset);
+    if (window.location.pathname !== x.href) router.push(x.href);
   };
 
   if (!open) return null;
@@ -53,17 +63,17 @@ export default function CommandPalette({ nav }: { nav: NavItem[] }) {
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); setI((x) => Math.min(items.length - 1, x + 1)); }
               if (e.key === "ArrowUp") { e.preventDefault(); setI((x) => Math.max(0, x - 1)); }
-              if (e.key === "Enter" && items[i]) go(items[i].href);
+              if (e.key === "Enter" && items[i]) go(items[i]);
             }}
-            placeholder="Rechercher un module ou un actif…" className="h-12 flex-1 bg-transparent text-[14px] outline-none placeholder:text-mute" />
+            placeholder="Une page, un actif, ou COT OR, GP EURUSD…" className="h-12 flex-1 bg-transparent text-[14px] outline-none placeholder:text-mute" />
           <kbd>Esc</kbd>
         </div>
         <ul className="max-h-80 overflow-y-auto p-1.5">
           {items.map((x, k) => (
             <li key={x.key}>
-              <button onMouseEnter={() => setI(k)} onClick={() => go(x.href)}
+              <button onMouseEnter={() => setI(k)} onClick={() => go(x)}
                 className={clsx("flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[14px]", k === i ? "lit" : "text-dim")}>
-                <span>{x.label}</span><span className="text-[13px] opacity-70">{x.sub}</span>
+                <span>{x.label} <span className="ml-1 text-[13px] opacity-70">{x.sub}</span></span><span className="num text-[12px] font-semibold tracking-wide opacity-70">{x.code}</span>
               </button>
             </li>
           ))}

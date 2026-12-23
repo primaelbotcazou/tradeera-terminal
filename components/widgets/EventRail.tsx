@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import clsx from "clsx";
 import { useChartEvents, type ChartEvent } from "@/lib/chartEvents";
+import { BubbleKey } from "@/components/charts/EventBubble";
 import { countdown, timeAgo } from "@/lib/format";
 
 const day = (t: number) => {
@@ -17,12 +18,12 @@ export default function EventRail({ asset, onFocus, className }: { asset: string
   const [now, setNow] = useState(0);
   useEffect(() => { setNow(Date.now() / 1000); const t = setInterval(() => setNow(Date.now() / 1000), 1000); return () => clearInterval(t); }, []);
   const next = all.filter((e) => e.kind === "eco" && e.time > now).slice(0, 12);
-  const recent = all.filter((e) => e.time <= now && (e.kind !== "eco" || now - e.time < 4 * 86400)).reverse().slice(0, 30);
+  const recent = all.filter((e) => e.time <= now && (e.kind !== "eco" || (now - e.time < 4 * 86400 && !!e.actual))).reverse().slice(0, 30);
   const groups = next.reduce<[string, ChartEvent[]][]>((g, e) => { const d = day(e.time); if (g.at(-1)?.[0] === d) g.at(-1)![1].push(e); else g.push([d, [e]]); return g; }, []);
   if (!now) return <div className={className} />;
 
   return (
-    <div className={clsx("overflow-y-auto", className)} onMouseLeave={() => onFocus(null)}>
+    <div className={clsx("fade-b overflow-y-auto", className)} onMouseLeave={() => onFocus(null)}>
       <section className="px-5 pb-4 pt-4">
         <h2 className="text-[16px] font-semibold">À venir</h2>
         {next[0] && <p className="num mt-0.5 text-[13px] text-gold">Prochaine publication {countdown(new Date(next[0].time * 1000).toISOString())}</p>}
@@ -46,10 +47,13 @@ export default function EventRail({ asset, onFocus, className }: { asset: string
         <h2 className="text-[16px] font-semibold">Ce qui vient de tomber</h2>
         <ul className="mt-1">
           {recent.map((e) => (
-            <li key={e.id} onMouseEnter={() => onFocus(e.id)} className="-mx-2 rounded-md px-2 py-2 hover:bg-panel-2">
+            <li key={e.id} onMouseEnter={() => onFocus(e.id)} className="-mx-2 flex gap-2.5 rounded-md px-2 py-2 hover:bg-panel-2">
+              <span className="pt-0.5"><BubbleKey kind={e.kind} impact={e.impact} tag={e.kind === "eco" ? e.tag : undefined} /></span>
+              <div className="min-w-0">
               {e.link ? <a href={e.link} target="_blank" rel="noreferrer" className="line-clamp-3 leading-snug text-fg hover:underline">{e.title}</a>
                 : <p className="leading-snug text-fg">{e.title}{e.actual && <span className="num font-semibold"> {e.actual}</span>}</p>}
               <p className="text-[13px] text-mute">{e.origin}, {timeAgo(new Date(e.time * 1000).toISOString())}</p>
+              </div>
             </li>
           ))}
           {!recent.length && <li className="mt-1 text-[13px] text-mute">Aucun titre récent pour cet actif.</li>}

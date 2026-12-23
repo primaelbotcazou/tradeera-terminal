@@ -44,7 +44,7 @@ function Cell({ i, digits = 1, className }: { i: Indicator | null; digits?: numb
   );
 }
 
-const signed = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v)}`;
+const signed = (v: number) => `${Math.round(v) > 0 ? "+" : ""}${fmtNum(v, 0)}`;
 
 function ScoreCell({ v }: { v: number | null }) {
   return (
@@ -163,8 +163,8 @@ function Signals({ c, cot, week }: { c: Country; cot?: number; week?: number }) 
 }
 
 export default function MacroWorld() {
-  const { data, error } = useApi<WorldMacro>("/api/macro/world", 3600);
-  const { data: cot } = useApi<CotRow[]>("/api/cot", 3600);
+  const { data, error } = useApi<WorldMacro>("/api/macro/world", 900);
+  const { data: cot } = useApi<CotRow[]>("/api/cot", 900);
   const { data: heat } = useApi<{ strength: { w1: { ccy: string; value: number }[] } }>("/api/heatmap", 60);
   const { data: cal } = useApi<Release[]>("/api/calendar", 300);
   const [sel, setSel] = useState("US");
@@ -200,7 +200,7 @@ export default function MacroWorld() {
             <>
               <table className="data min-w-[760px]">
                 <thead className="text-left"><tr>
-                  <th>Pays</th><th className="text-right">Total</th><th className="text-right">Inflation</th><th className="text-right">Chômage</th><th className="text-right">PIB trimestre</th><th className="text-right">Taux court</th><th className="hidden text-right 2xl:table-cell">Taux 10 ans</th>
+                  <th>Pays</th><th className="text-right">Total</th><th className="text-right">Inflation</th><th className="text-right">Chômage</th><th className="text-right">PIB trimestre</th><th className="text-right">Taux directeur</th><th className="hidden text-right 2xl:table-cell">Taux 10 ans</th>
                   {THEMES.map((t) => <th key={t.key} className="w-[84px] !px-1 text-center">{t.label}</th>)}
                 </tr></thead>
                 <tbody>
@@ -215,7 +215,7 @@ export default function MacroWorld() {
                 </tbody>
               </table>
               <p className="px-5 py-3 text-[13px] text-mute">
-                Sources : OCDE, Eurostat, BCE, BRI. Une valeur grisée a plus de 9 mois et ne compte pas dans le score.
+                Sources : OCDE, Eurostat, Banque des règlements internationaux, Fed de New York. Une valeur grisée a plus de 9 mois et ne compte pas dans le score.
                 {data.errors.length > 0 && <> Source indisponible : {data.errors.join(", ")}.</>}
               </p>
             </>
@@ -232,7 +232,7 @@ export default function MacroWorld() {
                 <Signals c={c} cot={cot?.find((x) => x.market.id === (c.ccy === "USD" ? "DXY" : c.ccy))?.cotIndex} week={heat?.strength?.w1?.find((x) => x.ccy === c.ccy)?.value} />
               </div>
               <dl className="num mt-4">
-                {([["Inflation", c.inflation], ["Chômage", c.unemployment], ["Taux court", c.rate]] as const).map(([n, i]) => (
+                {([["Inflation", c.inflation], ["Chômage", c.unemployment], ["Taux directeur", c.rate]] as const).map(([n, i]) => (
                   <div key={n} className="flex items-center justify-between gap-3 border-t border-line py-1.5">
                     <div><dt className="text-[13px] text-mute">{n}</dt><dd className="text-[17px] font-semibold leading-tight">{i ? `${fmtNum(i.value, 2)} %` : "n.d."}</dd></div>
                     {i && <Sparkline data={i.history.map((p) => p.value)} width={120} height={30} color="var(--color-accent)" />}

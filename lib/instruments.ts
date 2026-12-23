@@ -38,6 +38,16 @@ export const INSTRUMENTS: Instrument[] = [
 
 export const BY_ID = Object.fromEntries(INSTRUMENTS.map((i) => [i.id, i])) as Record<string, Instrument>;
 
+/** Nom avec son article, pour les phrases : « pèse sur l'or » */
+const ARTICLE: Record<string, string> = {
+  XAUUSD: "l'or", XAGUSD: "l'argent", WTI: "le pétrole", NATGAS: "le gaz naturel", COPPER: "le cuivre", SPX: "le S&P 500", NDX: "le Nasdaq 100", DJI: "le Dow Jones",
+  DAX: "le DAX", CAC: "le CAC 40", FTSE: "le FTSE 100", NIKKEI: "le Nikkei", DXY: "le dollar", US10Y: "le taux à 10 ans", VIX: "le VIX", BTCUSD: "le bitcoin", ETHUSD: "l'ether",
+};
+export const withArticle = (id: string) => ARTICLE[id] ?? `l'${BY_ID[id]?.name ?? id}`.replace(/^l'(?=[^aeiouAEIOU])/, "le ");
+
+/** Actifs que la hausse du dollar et des taux américains fait monter ; les autres baissent */
+export const RISES_WITH_USD = ["DXY", "USDJPY", "USDCHF", "USDCAD", "US10Y", "VIX"];
+
 export const TICKER_IDS = ["SPX", "NDX", "DAX", "XAUUSD", "WTI", "EURUSD", "GBPUSD", "USDJPY", "DXY", "US10Y", "VIX", "BTCUSD", "ETHUSD"];
 
 export const CLASS_LABEL: Record<AssetClass, string> = {

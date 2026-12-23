@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
 import { useRealtime, type RealtimeState } from "@/lib/useRealtime";
 import { BY_ID } from "@/lib/instruments";
-import { fmtNum, fmtPct } from "@/lib/format";
+import { fmtNum, fmtPct, tone } from "@/lib/format";
 import { PulseDot, Rolling, Segmented, Skeleton, ErrorState } from "@/components/ui";
 import AssetPicker from "@/components/widgets/AssetPicker";
 import { useChartEvents, type ChartEvent, type Layers } from "@/lib/chartEvents";
@@ -155,7 +155,7 @@ const LAYER_KEY = "olin-chart-layers";
 /** Case à cocher sous forme de texte, avec l'échantillon de couleur de la série */
 function Toggle({ on, onClick, color, bubble, children }: { on: boolean; onClick: () => void; color?: string; bubble?: ChartEvent["kind"]; children: React.ReactNode }) {
   return (
-    <button onClick={onClick} aria-pressed={on} className={clsx("flex items-center gap-1.5 whitespace-nowrap py-1", on ? "text-fg" : "text-mute hover:text-dim")}>
+    <button onClick={onClick} aria-pressed={on} className={clsx("flex items-center gap-1.5 whitespace-nowrap py-1 max-lg:min-h-10", on ? "text-fg" : "text-mute hover:text-dim")}>
       {bubble ? <BubbleKey kind={bubble} off={!on} /> : color ? <span className="h-0.5 w-3" style={{ background: on ? color : T.line2 }} />
         : <span className={clsx("grid h-3.5 w-3.5 place-items-center rounded-xs border", on ? "border-electric-2 bg-electric-2" : "border-line-2")}>
           {on && <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#fff" strokeWidth="2"><path d="m2.5 6 2.5 2.5 4.5-5" /></svg>}
@@ -204,7 +204,7 @@ export default function TradingChart({
   const toggleView = (id: keyof View) => setView((l) => { const n = { ...l, [id]: !l[id] }; try { localStorage.setItem(VIEW_KEY, JSON.stringify(n)); } catch {} return n; });
   // Bougies journalières : variation du jour, plus haut et plus bas, niveaux de la veille
   const { data: dailyRaw } = useApi<{ id?: string; candles: Candle[] }>(`/api/candles?id=${asset}&interval=1d`, 60);
-  const { data: quotes } = useApi<{ id: string; price: number; change: number }[]>("/api/quotes", 15);
+  const { data: quotes } = useApi<{ id: string; price: number; change: number }[]>("/api/quotes", 5);
   const day = useMemo(() => {
     const d = dailyRaw?.id === asset ? dailyRaw.candles : [];
     if (d.length < 16) return null;
@@ -247,11 +247,9 @@ export default function TradingChart({
   const fr = freshness(last?.time, tfMin, rt.live);
   const flash = useFlash(hover ? undefined : live?.price);
 
-  const price = live?.price ?? last?.close;
-  const dayChg = liveBar?.close ?? last?.close;
-
   // Même référence que la liste de marchés quand l'actif y figure ; sinon la clôture journalière précédente
   const quote = quotes?.find((q) => q.id === asset);
+  const price = live?.price ?? quote?.price ?? last?.close;
   const ref = quote ? quote.price - quote.change : day?.prev.close;
   const dayPct = price != null && ref ? (price / ref - 1) * 100 : null;
 
@@ -308,10 +306,10 @@ export default function TradingChart({
             {/* Actif, prix, journée */}
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-5 pt-3">
               <AssetPicker value={asset} onChange={onAsset} large />
-              {price != null && dayChg != null && (
+              {price != null && (
                 <span className="num flex items-center gap-3">
                   <Rolling className={clsx("text-[30px] font-semibold transition-colors duration-300", flash === "up" ? "text-up" : flash === "down" ? "text-down" : "text-fg")}>{fmtNum(price, digits)}</Rolling>
-                  {dayPct != null && <span className={clsx("rounded-md px-2 py-0.5 text-[15px] font-semibold", dayPct >= 0 ? "bg-up/14 text-up" : "bg-down/14 text-down")}>{fmtPct(dayPct)}</span>}
+                  {dayPct != null && <span className={clsx("rounded-md px-2 py-0.5 text-[15px] font-semibold", tone(dayPct), dayPct >= 0 ? "bg-up/14" : "bg-down/14")}>{fmtPct(dayPct)}</span>}
                 </span>
               )}
               {price != null && day && <DayRange price={price} day={day} digits={digits} />}
@@ -322,7 +320,7 @@ export default function TradingChart({
             {/* Sur téléphone, où la liste de marchés est repliée : marchés favoris */}
             <div className="no-bar flex gap-4 overflow-x-auto px-5 pt-1 text-[13px] lg:hidden">
               {favorites.map((id) => (
-                <button key={id} onClick={() => onAsset(id)} className={clsx("whitespace-nowrap py-1", id === asset ? "font-semibold text-accent" : "text-dim hover:text-fg")}>{BY_ID[id]?.name}</button>
+                <button key={id} onClick={() => onAsset(id)} className={clsx("whitespace-nowrap py-1 max-lg:min-h-10", id === asset ? "font-semibold text-accent" : "text-dim hover:text-fg")}>{BY_ID[id]?.name}</button>
               ))}
             </div>
 
@@ -345,16 +343,16 @@ export default function TradingChart({
         : (
           <div className="relative">
             {bar && (
-              <p className="num pointer-events-none absolute left-5 top-2.5 z-10 flex flex-wrap gap-x-3 text-[13px] text-mute">
+              <p className="num pointer-events-none flex flex-wrap gap-x-3 px-5 text-[13px] text-mute sm:absolute sm:left-5 sm:top-2.5 sm:z-10 sm:px-0">
                 <span className="hidden sm:inline">O <span className="text-dim">{fmtNum(bar.open, digits)}</span></span>
                 <span>H <span className="text-dim">{fmtNum(bar.high, digits)}</span></span>
                 <span>B <span className="text-dim">{fmtNum(bar.low, digits)}</span></span>
                 <span>C <span className="text-dim">{fmtNum(bar.close, digits)}</span></span>
-                {chg != null && <span className={clsx("font-semibold", chg >= 0 ? "text-up" : "text-down")}>{fmtPct(chg)}</span>}
+                {chg != null && <span className={clsx("font-semibold", tone(chg))}>{fmtPct(chg)}</span>}
               </p>
             )}
             <PriceChart key={`${asset}-${tf}`} candles={candles} events={events} selectedId={selectedId} focusId={focusId} onEventClick={onEventClick} assetName={ins?.name} height={height} intraday={tfMin < 1440}
-              digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal && !compact} onCrosshair={setHover} barSeconds={tfMin * 60} countdown={rt.live} onBar={setLiveBar} sessions={view.sessions} levels={levels} />
+              digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal && !compact} onCrosshair={setHover} barSeconds={tfMin * 60} countdown={rt.live} onBar={setLiveBar} sessions={view.sessions} levels={levels} dayUp={dayPct == null ? undefined : dayPct >= 0} />
           </div>
         )}
     </div>

@@ -5,43 +5,48 @@ import clsx from "clsx";
 import { useEffect, useState, type ReactNode } from "react";
 import QuoteStrip from "./QuoteStrip";
 import Watchlist from "./Watchlist";
+import SourceStatus from "@/components/SourceStatus";
 import AlertCenter from "@/components/AlertCenter";
 import { ACCESS_COOKIE, editionOf, isModuleOpen, type Edition } from "@/lib/modules";
 import CommandPalette from "./CommandPalette";
 import { useApi } from "@/lib/useApi";
+import { nextRelease } from "@/lib/releases";
 import { countdown } from "@/lib/format";
+import { useAsset } from "@/lib/useAsset";
+import { ASSET_CCY } from "@/lib/chartEvents";
 
-const GROUPS: { title: string; items: { href: string; label: string; short?: string }[] }[] = [
+const GROUPS: { title: string; items: { href: string; label: string; short?: string; code: string }[] }[] = [
   { title: "Marchés", items: [
-    { href: "/", label: "Vue d'ensemble", short: "Accueil" },
-    { href: "/chart", label: "Graphique" },
-    { href: "/heatmap", label: "Heatmap macro" },
-    { href: "/seasonality", label: "Saisonnalité" },
+    { href: "/", label: "Vue d'ensemble", short: "Accueil", code: "ACC" },
+    { href: "/chart", label: "Graphique", code: "GP" },
+    { href: "/heatmap", label: "Heatmap macro", short: "Heatmap", code: "HM" },
+    { href: "/seasonality", label: "Saisonnalité", code: "SAI" },
   ] },
   { title: "Positionnement", items: [
-    { href: "/cot", label: "COT Positioning", short: "COT" },
-    { href: "/options", label: "Options Flow" },
+    { href: "/cot", label: "COT Positioning", short: "COT", code: "COT" },
+    { href: "/options", label: "Options Flow", code: "OPT" },
   ] },
   { title: "Actualité", items: [
-    { href: "/macro", label: "Macro Pulse", short: "Macro" },
-    { href: "/calendar", label: "Calendrier éco" },
-    { href: "/trump", label: "Trump Monitor", short: "Trump" },
+    { href: "/macro", label: "Macro Pulse", short: "Macro", code: "MAC" },
+    { href: "/calendar", label: "Calendrier éco", code: "CAL" },
+    { href: "/trump", label: "Trump Monitor", short: "Trump", code: "TRU" },
   ] },
-  { title: "Exécution", items: [{ href: "/copier", label: "Trade Copier" }] },
+  { title: "Exécution", items: [{ href: "/copier", label: "Trade Copier", code: "TC" }] },
 ];
 const NAV = GROUPS.flatMap((g) => g.items);
 /** Onglets du bas sur téléphone */
 const MOBILE: Record<Edition, string[]> = { full: ["/", "/chart", "/cot", "/trump"], client: ["/chart", "/cot", "/macro", "/trump"] };
 
 const SESSIONS = [
+  { name: "Paris", tz: "Europe/Paris", open: 0, close: 24 },
   { name: "Sydney", tz: "Australia/Sydney", open: 7, close: 16 },
   { name: "Tokyo", tz: "Asia/Tokyo", open: 9, close: 18 },
   { name: "Londres", tz: "Europe/London", open: 8, close: 17 },
   { name: "New York", tz: "America/New_York", open: 8, close: 17 },
 ];
 
-/** Heure des grandes places ; celles qui sont ouvertes ressortent */
-function Sessions() {
+/** Heure des grandes places ; celles qui sont ouvertes ressortent, et restent seules si la place manque */
+function Sessions({ tight }: { tight?: boolean }) {
   const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
     setNow(new Date());
@@ -50,13 +55,13 @@ function Sessions() {
   }, []);
   if (!now) return null;
   return (
-    <div className="num hidden items-center gap-5 text-[13px] xl:flex">
+    <div className="num hidden items-center gap-5 whitespace-nowrap text-[13px] xl:flex">
       {SESSIONS.map((s) => {
         const parts = new Intl.DateTimeFormat("fr-FR", { timeZone: s.tz, hour: "2-digit", minute: "2-digit", weekday: "short", hour12: false }).formatToParts(now);
         const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-        const open = !/sam|dim/i.test(get("weekday")) && Number(get("hour")) >= s.open && Number(get("hour")) < s.close;
+        const home = s.name === "Paris", open = home || !/sam|dim/i.test(get("weekday")) && Number(get("hour")) >= s.open && Number(get("hour")) < s.close;
         return (
-          <span key={s.name} className={open ? "text-fg" : "text-mute"} title={open ? "Séance ouverte" : "Séance fermée"}>
+          <span key={s.name} className={open ? "text-fg" : clsx("text-mute", tight && "max-[1720px]:hidden")} title={home ? "Heure affichée sur les graphiques" : open ? "Séance ouverte" : "Séance fermée"}>
             {s.name} <span className={open ? "font-semibold" : ""}>{get("hour")}:{get("minute")}</span>
           </span>
         );
@@ -70,12 +75,14 @@ function NextRelease({ href }: { href: string }) {
   const { data } = useApi<{ id: string; title: string; currency: string; date: string; impact: string; forecast: string }[]>("/api/calendar", 300);
   const [now, setNow] = useState(0);
   useEffect(() => { setNow(Date.now()); const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
-  const next = now ? (data ?? []).filter((e) => e.impact === "High" && new Date(e.date).getTime() > now).sort((a, b) => a.date.localeCompare(b.date))[0] : undefined;
-  if (!next) return null;
+  const [asset] = useAsset();
+  const found = now ? nextRelease(data ?? [], ASSET_CCY[asset] ?? [], now) : null;
+  if (!found) return null;
+  const { next, others } = found;
   const soon = new Date(next.date).getTime() - now < 5 * 60e3;
   return (
     <Link href={href} className="num hidden min-w-0 items-baseline gap-2 text-[13px] text-dim hover:text-fg md:flex" title={next.forecast ? `Prévu ${next.forecast}` : undefined}>
-      <span className="truncate">{next.title} ({next.currency})</span>
+      <span className="truncate">{next.title} ({next.currency}){others > 0 && ` et ${others} autre${others > 1 ? "s" : ""}`}</span>
       <span className={clsx("whitespace-nowrap font-semibold", soon ? "text-down" : "text-gold")}>{countdown(next.date)}</span>
     </Link>
   );
@@ -134,21 +141,21 @@ export default function Shell({ children }: { children: ReactNode }) {
         <Brand logo={logo} />
         <nav className={clsx("shrink-0", full ? "pb-3" : "py-3")}>
           {groups.map((g) => (
-            <div key={g.title} className={full ? "pt-3" : ""}>
+            <div key={g.title} className={full ? "pt-2" : ""}>
               {full && <p className="px-6 pb-0.5 text-[12px] text-mute">{g.title}</p>}
               {g.items.map((n) => (
                 <Link key={n.href} href={n.href} onClick={() => setOpen(false)} aria-current={n === current ? "page" : undefined}
-                  className={clsx("mx-3 block rounded-lg px-3 font-medium transition-colors", full ? "py-[5px] text-[14px]" : "py-2 text-[15px]", n === current ? "lit" : "text-dim hover:bg-white/6 hover:text-fg")}>
+                  className={clsx("mx-3 block rounded-lg px-3 font-medium transition-colors", full ? "py-[3px] text-[14px]" : "py-2 text-[15px]", n === current ? "lit" : "text-dim hover:bg-white/6 hover:text-fg")}>
                   {n.label}
                 </Link>
               ))}
             </div>
           ))}
         </nav>
-        <div className="min-h-0 flex-1 overflow-y-auto border-t border-white/6 py-2">
+        <div className={clsx("fade-b min-h-0 flex-1 overflow-y-auto border-t border-white/6 pt-2", full && "tight")}>
           {edition && <Watchlist onPick={() => setOpen(false)} />}
         </div>
-        <p className="border-t border-white/6 px-6 py-3 text-[12px] leading-snug text-mute">Informations indicatives, pas un conseil en investissement.</p>
+        <p className="border-t border-white/6 px-6 py-2 text-[12px] leading-snug text-mute">Pas un conseil en investissement.</p>
       </aside>
       {open && <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setOpen(false)} />}
 
@@ -158,19 +165,20 @@ export default function Shell({ children }: { children: ReactNode }) {
             <button className="-ml-2 p-2 text-dim lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
             </button>
-            <h1 className="font-display truncate text-[26px] leading-none text-fg">{edition ? (current && isModuleOpen(current.href, edition) ? current.label : "Olin Terminal") : ""}</h1>
+            <h1 className="font-display shrink-0 whitespace-nowrap text-[26px] leading-none text-fg">{edition ? (current && isModuleOpen(current.href, edition) ? <><span className="max-sm:hidden">{current.label}</span><span className="sm:hidden">{current.short ?? current.label}</span></> : "Olin Terminal") : ""}</h1>
             <div className="ml-auto flex min-w-0 items-center gap-6">
               {edition && <NextRelease href={full ? "/calendar" : "/chart"} />}
-              <Sessions />
+              <Sessions tight={full} />
               {full && (
                 <button onClick={() => window.dispatchEvent(new Event("open-palette"))} className="hidden items-center gap-2 text-[13px] text-dim hover:text-fg md:flex">
                   Rechercher <kbd>⌘K</kbd>
                 </button>
               )}
+              {edition && <SourceStatus />}
               {full && <AlertCenter />}
             </div>
           </div>
-          {full && <div className="lg:hidden"><QuoteStrip /></div>}
+          {full && path !== "/" && <div className="lg:hidden"><QuoteStrip /></div>}
         </header>
         <main className="flex-1 p-3 pb-20 lg:pb-3">{children}</main>
         {/* Téléphone : onglets en bas */}

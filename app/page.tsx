@@ -6,114 +6,115 @@ import { Responsive, WidthProvider, type Layout, type Layouts } from "react-grid
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
 import { useApi } from "@/lib/useApi";
-import { useBinanceTrade } from "@/lib/useBinance";
-import { useFlash } from "@/lib/useFlash";
 import { useAsset } from "@/lib/useAsset";
-import { Panel, Rolling, Segmented, Skeleton, ErrorState, Sparkline, LiveDot, CenterBar, RangeMark, Ccy } from "@/components/ui";
-import PriceChart, { type Candle } from "@/components/charts/PriceChart";
-import AssetPicker from "@/components/widgets/AssetPicker";
+import { Panel, Skeleton, CenterBar, RangeMark, Ccy } from "@/components/ui";
+import TradingChart from "@/components/charts/TradingChart";
 import { TrumpCard, type TrumpItem } from "@/components/widgets/Trump";
 import { BY_ID } from "@/lib/instruments";
-import { fmtNum, fmtPct, countdown, heatColor } from "@/lib/format";
-import { liveQuote, type QuoteDTO } from "@/components/QuoteStrip";
-import { useChartEvents } from "@/lib/chartEvents";
+import { fmtPct, countdown, heatColor, timeAgo, tone } from "@/lib/format";
+import { ASSET_CCY, type CalEvent } from "@/lib/chartEvents";
+import { nextRelease } from "@/lib/releases";
+import { groupDuplicates } from "@/lib/trumpInsights";
 
 const Grid = WidthProvider(Responsive);
-const KEY = ["XAUUSD", "SPX", "NDX", "EURUSD", "DXY", "BTCUSD"];
-type IV = "5m" | "15m" | "60m" | "1d";
-const RANGE: Record<IV, string> = { "5m": "5d", "15m": "1mo", "60m": "3mo", "1d": "2y" };
+interface CotRow { market: { id: string; name: string }; cotIndex: number; signal: string }
 
 // --- Widgets disponibles et dispositions par défaut -------------------------------------------
-type WId = "quotes" | "chart" | "events" | "strength" | "trump" | "cot" | "markets";
+type WId = "brief" | "chart" | "events" | "strength" | "trump" | "cot" | "markets";
 const WIDGETS: Record<WId, string> = {
-  quotes: "Cotations clés", chart: "Graphique", events: "Annonces à fort impact", strength: "Force des devises",
+  brief: "En bref", chart: "Graphique", events: "Annonces à fort impact", strength: "Force des devises",
   trump: "Trump Monitor", cot: "Positionnement COT", markets: "Marchés du jour",
 };
 const ROW = 36, GAP = 12;
 const DEFAULT: Layouts = {
   lg: [
-    { i: "quotes", x: 0, y: 0, w: 12, h: 2, minH: 2 },
-    { i: "chart", x: 0, y: 2, w: 8, h: 13, minW: 4, minH: 8 },
+    { i: "brief", x: 0, y: 0, w: 12, h: 2, minH: 2 },
+    { i: "chart", x: 0, y: 2, w: 8, h: 14, minW: 5, minH: 9 },
     { i: "events", x: 8, y: 2, w: 4, h: 7, minH: 5 },
-    { i: "strength", x: 8, y: 9, w: 4, h: 6, minH: 5 },
-    { i: "trump", x: 0, y: 15, w: 4, h: 10, minH: 6 },
-    { i: "cot", x: 4, y: 15, w: 4, h: 10, minH: 6 },
-    { i: "markets", x: 8, y: 15, w: 4, h: 10, minH: 6 },
+    { i: "strength", x: 8, y: 9, w: 4, h: 7, minH: 6 },
+    { i: "trump", x: 0, y: 16, w: 4, h: 10, minH: 6 },
+    { i: "cot", x: 4, y: 16, w: 4, h: 10, minH: 6 },
+    { i: "markets", x: 8, y: 16, w: 4, h: 10, minH: 6 },
   ],
   md: [
-    { i: "quotes", x: 0, y: 0, w: 6, h: 4, minH: 4 },
-    { i: "chart", x: 0, y: 4, w: 6, h: 11, minH: 8 },
+    { i: "brief", x: 0, y: 0, w: 6, h: 2, minH: 2 },
+    { i: "chart", x: 0, y: 2, w: 6, h: 13, minH: 9 },
     { i: "events", x: 0, y: 15, w: 3, h: 7 },
     { i: "strength", x: 3, y: 15, w: 3, h: 7 },
     { i: "trump", x: 0, y: 22, w: 6, h: 9 },
-    { i: "cot", x: 0, y: 31, w: 3, h: 9 },
-    { i: "markets", x: 3, y: 31, w: 3, h: 9 },
+    { i: "cot", x: 0, y: 31, w: 3, h: 10 },
+    { i: "markets", x: 3, y: 31, w: 3, h: 10 },
   ],
   sm: [
-    { i: "quotes", x: 0, y: 0, w: 1, h: 6 },
-    { i: "chart", x: 0, y: 6, w: 1, h: 10 },
-    { i: "events", x: 0, y: 16, w: 1, h: 7 },
-    { i: "strength", x: 0, y: 23, w: 1, h: 7 },
-    { i: "trump", x: 0, y: 30, w: 1, h: 10 },
-    { i: "cot", x: 0, y: 40, w: 1, h: 8 },
-    { i: "markets", x: 0, y: 48, w: 1, h: 9 },
+    { i: "brief", x: 0, y: 0, w: 1, h: 6 },
+    { i: "chart", x: 0, y: 6, w: 1, h: 15 },
+    { i: "events", x: 0, y: 21, w: 1, h: 7 },
+    { i: "strength", x: 0, y: 29, w: 1, h: 7 },
+    { i: "trump", x: 0, y: 36, w: 1, h: 11 },
+    { i: "cot", x: 0, y: 47, w: 1, h: 10 },
+    { i: "markets", x: 0, y: 57, w: 1, h: 11 },
   ],
 };
-const STORE = "olin-dashboard-v3";
+const STORE = "olin-dashboard-v4";
 
-function QuoteCell({ q, live }: { q: QuoteDTO; live?: number }) {
-  const { price, pct } = liveQuote(q, live);
-  return (
-    <div className="num flex items-center justify-between gap-2 px-4 py-2">
-      <div className="min-w-0">
-        <p className="truncate text-[13px] text-dim">{q.name}</p>
-        <p className={clsx("text-[20px] font-semibold leading-tight", useFlash(price))}><Rolling>{fmtNum(price, Math.min(q.digits, 4))}</Rolling></p>
-        <p className={clsx("text-[13px]", pct >= 0 ? "text-up" : "text-down")}>{fmtPct(pct)}</p>
-      </div>
-      <Sparkline data={q.spark} width={52} height={30} color={pct >= 0 ? "var(--color-up)" : "var(--color-down)"} />
-    </div>
-  );
-}
-
-/** Mesure la hauteur disponible pour adapter le graphique à la taille du widget. */
-function useHeight<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
+/** Le graphique de la page Graphique, à la hauteur du bloc : on retire la place prise par ses barres d'outils. */
+function ChartBlock({ asset, onAsset, tools }: { asset: string; onAsset: (id: string) => void; tools: ReactNode }) {
+  const box = useRef<HTMLElement>(null);
   const [h, setH] = useState(0);
   useEffect(() => {
-    if (!ref.current) return;
-    const ro = new ResizeObserver(([e]) => setH(Math.floor(e.contentRect.height)));
-    ro.observe(ref.current);
+    const el = box.current;
+    if (!el) return;
+    const fit = () => {
+      const bar = el.querySelector<HTMLElement>("[data-toolbar]")?.offsetHeight ?? 0;
+      // Au téléphone, la ligne ouverture, haut, bas, clôture se place au-dessus du tracé
+      setH(Math.max(220, el.clientHeight - bar - (el.clientWidth < 560 ? 26 : 6)));
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    const bar = el.querySelector("[data-toolbar]");
+    if (bar) ro.observe(bar);
     return () => ro.disconnect();
   }, []);
-  return [ref, h] as const;
+  return <section ref={box} className="h-full overflow-clip"><TradingChart asset={asset} onAsset={onAsset} height={h || 380} tools={tools} /></section>;
 }
 
-const LAYERS = { eco: true, news: true, trump: true };
-
-function ChartBody({ asset, iv }: { asset: string; iv: IV }) {
-  const ins = BY_ID[asset];
-  const { data: px, error } = useApi<{ candles: Candle[] }>(`/api/candles?id=${asset}&interval=${iv}&range=${RANGE[iv]}`, iv === "1d" ? 60 : 15);
-  const live = useBinanceTrade(ins.binance);
-  const [ref, h] = useHeight<HTMLDivElement>();
-  const candles = px?.candles || [];
-  const min = iv === "1d" ? 1440 : parseInt(iv);
-  const events = useChartEvents(asset, min, LAYERS);
+/** Trois faits à connaître en ouvrant la page */
+function Brief({ cal, trump, cot, asset }: { cal?: CalEvent[]; trump?: TrumpItem; cot?: CotRow; asset: string }) {
+  const found = cal ? nextRelease(cal, ASSET_CCY[asset] ?? []) : null;
+  const cell = "flex min-w-0 flex-col justify-center rounded-xl px-5 py-1 transition-colors hover:bg-white/4";
+  const label = "truncate text-[13px] text-mute", big = "mt-0.5 truncate text-[17px] font-semibold leading-snug";
+  const buyers = !!cot && cot.cotIndex >= 50;
   return (
-    <div ref={ref} className="h-full min-h-0">
-      {error ? <div className="p-4"><ErrorState error={error} /></div>
-        : !candles.length || !h ? <Skeleton className="m-4 h-[calc(100%-2rem)]" />
-        : <PriceChart key={`${asset}-${iv}`} candles={candles} height={h} events={events} assetName={ins.name} barSeconds={min * 60} intraday={iv !== "1d"} digits={Math.min(ins.digits, 4)} live={live} />}
-    </div>
+    <section className="grid h-full md:grid-cols-3">
+      <Link href="/calendar" className={cell}>
+        <p className={label}>Prochaine publication à fort impact</p>
+        {found ? <>
+          <p className={big}>{found.next.title}</p>
+          <p className="num truncate text-[14px] text-dim">{found.next.currency}, <span className="text-gold">{countdown(found.next.date)}</span>{found.next.forecast && `, prévu ${found.next.forecast}`}{found.others > 0 && `, et ${found.others} autre${found.others > 1 ? "s" : ""}`}</p>
+        </> : cal ? <p className="text-dim">Rien de majeur d&apos;ici la fin de la semaine prochaine.</p> : <Skeleton className="mt-1 h-11" />}
+      </Link>
+      <Link href="/trump" className={cell}>
+        <p className={label}>Trump, le titre le plus fort des dernières 24 h</p>
+        {trump ? <>
+          <p className={big} title={trump.title}>{trump.title}</p>
+          <p className="num truncate text-[14px] text-dim">{trump.source}, {timeAgo(trump.date)}, impact <span className="font-semibold text-gold">{trump.score}</span> sur 100</p>
+        </> : <p className="text-dim">Rien de notable.</p>}
+      </Link>
+      <Link href={cot ? `/cot?m=${cot.market.id}` : "/cot"} className={cell}>
+        <p className={label}>Position la plus tendue</p>
+        {cot ? <>
+          <p className={big}>{cot.market.name}</p>
+          <p className="num truncate text-[14px] text-dim">Spéculateurs {cot.cotIndex >= 90 || cot.cotIndex <= 10 ? "à l'extrême " : ""}<span className={clsx("font-semibold", buyers ? "text-up" : "text-down")}>{buyers ? "acheteurs" : "vendeurs"}</span>, index {Math.round(cot.cotIndex)} sur 100</p>
+        </> : <Skeleton className="mt-1 h-11" />}
+      </Link>
+    </section>
   );
 }
 
 const more = (href: string, label: string) => <Link href={href} className="text-[13px] text-accent hover:underline">{label}</Link>;
 
 export default function Home() {
-  const { data: quotes } = useApi<QuoteDTO[]>(`/api/quotes?ids=${KEY.join(",")}`, 15);
-  const btc = useBinanceTrade("btcusdt");
   const [asset, setAsset] = useAsset();
-  const [iv, setIv] = useState<IV>("15m");
   const [edit, setEdit] = useState(false);
   const [layouts, setLayouts] = useState<Layouts>(DEFAULT);
   const [hidden, setHidden] = useState<WId[]>([]);
@@ -139,17 +140,18 @@ export default function Home() {
     window.addEventListener("select-asset", on);
     return () => window.removeEventListener("select-asset", on);
   }, []);
-  const ins = BY_ID[asset];
-  const { data: cal } = useApi<{ id: string; title: string; currency: string; date: string; impact: string; forecast: string }[]>("/api/calendar", 300);
+  const { data: cal } = useApi<CalEvent[]>("/api/calendar", 300);
   const { data: trump } = useApi<{ items: TrumpItem[] }>("/api/trump", 60);
-  const { data: cot } = useApi<{ market: { id: string; name: string }; cotIndex: number; signal: string }[]>("/api/cot", 3600);
-  const { data: heat } = useApi<{ cells: { id: string; name: string; d1: number }[]; strength: { d1: { ccy: string; value: number }[] } }>("/api/heatmap", 30);
+  const { data: cot } = useApi<CotRow[]>("/api/cot", 900);
+  const { data: heat } = useApi<{ cells: { id: string; name: string; d1: number }[]; strength: { d1: { ccy: string; value: number }[] } }>("/api/heatmap", 10);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
   const events = useMemo(() => (cal || []).filter((e) => e.impact === "High" && new Date(e.date).getTime() > Date.now()).slice(0, 8), [cal]);
-  const topTrump = useMemo(() => [...(trump?.items || [])].filter((i) => Date.now() - new Date(i.date).getTime() < 48 * 3600e3).sort((a, b) => b.score - a.score).slice(0, 6), [trump]);
-  const cotExtremes = useMemo(() => [...(cot || [])].sort((a, b) => Math.abs(b.cotIndex - 50) - Math.abs(a.cotIndex - 50)).slice(0, 8), [cot]);
+  // Une même information reprise par plusieurs médias ne compte qu'une fois
+  const topTrump = useMemo(() => groupDuplicates((trump?.items || []).filter((i) => Date.now() - new Date(i.date).getTime() < 48 * 3600e3)).sort((a, b) => b.main.score - a.main.score).slice(0, 6), [trump]);
+  const strongest = topTrump.find((g) => Date.now() - new Date(g.main.date).getTime() < 24 * 3600e3)?.main;
+  const cotExtremes = useMemo(() => [...(cot || [])].sort((a, b) => Math.abs(b.cotIndex - 50) - Math.abs(a.cotIndex - 50)).slice(0, 10), [cot]);
   const strength = heat?.strength.d1 || [];
 
   const body = (id: WId): ReactNode => {
@@ -157,29 +159,19 @@ export default function Home() {
       <button onClick={() => { const h = [...hidden, id]; setHidden(h); save(layouts, h); }} className="rounded-md px-1.5 text-mute hover:text-fg" title="Masquer ce bloc">Masquer</button>
     );
     switch (id) {
-      case "quotes":
-        return (
-          <section className="desk h-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-            {quotes ? KEY.map((k) => quotes.find((q) => q.id === k)).filter(Boolean).map((q) => <QuoteCell key={q!.id} q={q!} live={q!.id === "BTCUSD" ? btc?.price : undefined} />)
-              : KEY.map((k) => <div key={k} className="p-4"><Skeleton className="h-full min-h-14" /></div>)}
-          </section>
-        );
+      case "brief":
+        return <Brief cal={cal} trump={strongest} cot={cotExtremes[0]} asset={asset} />;
       case "chart":
-        return (
-          <Panel className="h-full" title={<AssetPicker value={asset} onChange={setAsset} large />} bodyClass=""
-            right={<><Segmented value={iv} onChange={setIv} size="xs" options={[{ value: "5m", label: "5m" }, { value: "15m", label: "15m" }, { value: "60m", label: "1H" }, { value: "1d", label: "1J" }]} />{ins.binance && <LiveDot />}{more(`/chart?s=${asset}`, "Agrandir")}{close}</>}>
-            <ChartBody asset={asset} iv={iv} />
-          </Panel>
-        );
+        return <ChartBlock asset={asset} onAsset={setAsset} tools={<span className="flex items-center gap-3">{more(`/chart?s=${asset}`, "Agrandir")}{close}</span>} />;
       case "events":
         return (
           <Panel className="h-full" title="Publications à fort impact" right={<>{more("/calendar", "Calendrier")}{close}</>} bodyClass="overflow-y-auto px-5 pb-3">
             <ul>
-              {cal ? events.length ? events.map((e) => (
+              {cal ? events.length ? events.map((e, k) => (
                 <li key={e.id} className="flex gap-3 border-t border-line py-2 first:border-0">
                   <Ccy code={e.currency} />
                   <div className="min-w-0 flex-1"><p className="truncate font-medium">{e.title}</p><p className="num text-[13px] text-mute">{new Date(e.date).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}{e.forecast && `, prévu ${e.forecast}`}</p></div>
-                  <span className="num whitespace-nowrap text-[13px] text-gold">{countdown(e.date)}</span>
+                  {e.date !== events[k - 1]?.date && <span className="num whitespace-nowrap text-[13px] text-gold">{countdown(e.date)}</span>}
                 </li>
               )) : <li className="text-dim">Rien de majeur d&apos;ici la fin de la semaine prochaine.</li> : <li><Skeleton className="h-40" /></li>}
             </ul>
@@ -188,10 +180,10 @@ export default function Home() {
       case "strength": {
         const max = Math.max(0.01, ...strength.map((x) => Math.abs(x.value)));
         return (
-          <Panel className="h-full" title="Force des devises aujourd'hui" right={<>{more("/heatmap", "Heatmap")}{close}</>} bodyClass="overflow-y-auto px-5 pb-4 pt-1">
+          <Panel className="h-full" title="Force des devises aujourd'hui" right={<>{more("/heatmap", "Heatmap")}{close}</>} bodyClass="flex flex-col justify-around overflow-y-auto px-5 pb-4 pt-1">
             {strength.map((s) => (
-              <div key={s.ccy} className="num flex items-center gap-3 py-1">
-                <Ccy code={s.ccy} /><CenterBar value={s.value} max={max} /><span className={clsx("w-16 shrink-0 text-right", s.value >= 0 ? "text-up" : "text-down")}>{fmtPct(s.value)}</span>
+              <div key={s.ccy} className="num flex items-center gap-3 py-[3px]">
+                <Ccy code={s.ccy} /><CenterBar value={s.value} max={max} /><span className={clsx("w-16 shrink-0 text-right", tone(s.value))}>{fmtPct(s.value)}</span>
               </div>
             ))}
             {!heat && <Skeleton className="h-40" />}
@@ -200,14 +192,14 @@ export default function Home() {
       }
       case "trump":
         return (
-          <Panel className="h-full" title="Trump, les titres marquants" right={<>{more("/trump", "Ouvrir")}{close}</>} bodyClass="overflow-y-auto">
-            {trump ? topTrump.map((i) => <TrumpCard key={i.id} it={i} compact />) : <div className="p-5"><Skeleton className="h-60" /></div>}
+          <Panel className="h-full" title="Trump, les titres marquants" right={<>{more("/trump", "Ouvrir")}{close}</>} bodyClass="fade-b overflow-y-auto">
+            {trump ? topTrump.map(({ main, repeats }) => <TrumpCard key={main.id} it={main} repeats={repeats} compact />) : <div className="p-5"><Skeleton className="h-60" /></div>}
             {trump && !topTrump.length && <p className="px-5 text-dim">Rien de notable depuis 48 h.</p>}
           </Panel>
         );
       case "cot":
         return (
-          <Panel className="h-full" title="Positions les plus tendues" right={<>{more("/cot", "COT")}{close}</>} bodyClass="overflow-y-auto px-5 pb-4 pt-1">
+          <Panel className="h-full" title="Positions les plus tendues" right={<>{more("/cot", "COT")}{close}</>} bodyClass="flex flex-col justify-between overflow-y-auto px-5 pb-4 pt-1">
             {cotExtremes.map((c) => (
               <Link href={`/cot?m=${c.market.id}`} key={c.market.id} className="num flex items-center gap-4 py-1.5 hover:text-accent">
                 <span className="w-32 shrink-0 truncate">{c.market.name}</span><RangeMark value={c.cotIndex} /><span className={clsx("w-8 shrink-0 text-right font-semibold", c.cotIndex >= 90 ? "text-up" : c.cotIndex <= 10 ? "text-down" : "text-fg")}>{Math.round(c.cotIndex)}</span>
@@ -220,9 +212,9 @@ export default function Home() {
       case "markets":
         return (
           <Panel className="h-full" title="Marchés du jour" right={<>{more("/heatmap", "Tout voir")}{close}</>} bodyClass="overflow-y-auto pt-1">
-            <div className="num grid grid-cols-3 gap-1 px-3 pb-3">
+            <div className="num grid h-full auto-rows-fr grid-cols-3 gap-1 px-3 pb-3">
               {(heat?.cells || []).slice(0, 18).map((c) => (
-                <div key={c.id} className="tile rounded-md px-3 py-2" style={{ background: heatColor(c.d1, 2) }}>
+                <div key={c.id} className="tile flex flex-col justify-center rounded-md px-3 py-1.5" style={{ background: heatColor(c.d1, 2) }}>
                   <p className="truncate text-[13px]">{c.name}</p><p className="font-semibold">{fmtPct(c.d1)}</p>
                 </div>
               ))}

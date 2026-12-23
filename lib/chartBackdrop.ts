@@ -72,11 +72,14 @@ export class Backdrop implements ISeriesPrimitive<Time> {
         // Le nom ne s'écrit que s'il tient ; Tokyo, Londres et New York sur deux lignes car elles se recouvrent
         if (x1 - x0 > c.measureText(b.name).width + 12) {
           c.fillStyle = alpha(b.color, 0.8);
-          c.fillText(b.name, x0 + 6, b.name === "New York" ? 58 : 42);
+          const row = b.name === "New York" ? 1 : 0;
+          // Téléphone : les noms descendent au pied du graphique, loin des prix
+          c.fillText(b.name, x0 + 6, width < 520 ? height - 24 + row * 16 : 42 + row * 16);
         }
       }
-      for (const l of this.levels) {
-        const y = p.series.priceToCoordinate(l.price);
+      let lastY = -99;
+      const rows = this.levels.map((l) => ({ l, y: p.series.priceToCoordinate(l.price) as number | null })).sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+      for (const { l, y } of rows) {
         if (y == null || y < 0 || y > height) continue;
         if (!text) {
           c.strokeStyle = alpha(T.mute, 0.7);
@@ -86,9 +89,14 @@ export class Backdrop implements ISeriesPrimitive<Time> {
           c.setLineDash([]);
           continue;
         }
-        c.fillStyle = T.mute;
+        // Étiquette sur un fond, collée à l'axe ; deux niveaux proches ne s'écrivent pas l'un sur l'autre
+        const ty = Math.max(y, lastY + 17), w = c.measureText(l.label).width + 10;
+        lastY = ty;
+        c.fillStyle = alpha(T.bg, 0.92);
+        c.beginPath(); c.roundRect(width - w - 3, ty - 8, w, 16, 4); c.fill();
+        c.fillStyle = T.dim;
         c.textAlign = "right";
-        c.fillText(l.label, width - 8, y - 5);
+        c.fillText(l.label, width - 8, ty + 4);
         c.textAlign = "left";
       }
     });

@@ -1,6 +1,7 @@
 "use client";
 // Ce qui s'est passé (ou va se passer) sous les bougies : publications économiques, actualités, posts de Trump.
 // Une seule forme d'événement pour tous les graphiques ; PriceChart se charge de l'affichage et du survol.
+import { kindOf } from "@/lib/releases";
 import { useMemo } from "react";
 import { useApi } from "./useApi";
 import type { TrumpItem } from "@/components/widgets/Trump";
@@ -57,12 +58,6 @@ export const releaseEvent = (r: MacroRelease): ChartEvent => ({
   kind: "eco", impact: 3, title: r.label, tag: "US", origin: "USD", actual: r.display, previous: r.prevDisplay, reading: READING[r.tone], estimated: r.estimatedDate,
 });
 
-// Titres du calendrier qui correspondent à un indicateur suivi dans Macro Pulse : le chiffre publié vient de là
-const SAME: [RegExp, string][] = [
-  [/^CPI (m\/m|y\/y)$/i, "CPI"], [/Non-Farm Employment Change/i, "NFP"], [/^Unemployment Rate$/i, "UNRATE"],
-  [/Core PCE Price Index/i, "PCE"], [/GDP q\/q/i, "GDP"], [/Federal Funds Rate/i, "FED"],
-];
-
 export const calendarEvent = (e: CalEvent): ChartEvent => ({
   id: `cal-${e.id}`, time: Math.floor(new Date(e.date).getTime() / 1000), kind: "eco", impact: e.impact === "High" ? 3 : e.impact === "Medium" ? 2 : 1,
   title: e.title, tag: TAG[e.currency] ?? e.currency.slice(0, 2), origin: e.currency, actual: e.actual, forecast: e.forecast, previous: e.previous,
@@ -78,7 +73,7 @@ export interface Layers { eco: boolean; news: boolean; trump: boolean }
 /** Événements à poser sur le graphique d'un actif, selon l'unité de temps. */
 export function useChartEvents(asset: string, tfMin: number, layers: Layers) {
   const { data: cal } = useApi<CalEvent[]>("/api/calendar", 300);
-  const { data: macro } = useApi<{ releases: MacroRelease[] }>("/api/macro", 3600);
+  const { data: macro } = useApi<{ releases: MacroRelease[] }>("/api/macro", 300);
   const { data: news } = useApi<{ items: NewsItem[] }>(layers.news ? "/api/news" : null, 180);
   const { data: trump } = useApi<{ items: TrumpItem[] }>(layers.trump ? "/api/trump" : null, 120);
 
@@ -93,7 +88,7 @@ export function useChartEvents(asset: string, tfMin: number, layers: Layers) {
         if (!ccys.includes(e.currency) || !(e.impact === "High" || (e.impact === "Medium" && tfMin <= 60))) continue;
         const ev = calendarEvent(e);
         // Chiffre publié, quand Macro Pulse suit le même indicateur à la même date
-        const kind = e.currency === "USD" ? SAME.find(([re]) => re.test(e.title))?.[1] : undefined;
+        const kind = kindOf(e);
         if (kind) dated.set(kind, [...(dated.get(kind) ?? []), ev.time]);
         const rel = kind && releases.find((r) => r.kind === kind && Math.abs(releaseEvent(r).time - ev.time) < 86400);
         if (rel && ev.time < Date.now() / 1000) {

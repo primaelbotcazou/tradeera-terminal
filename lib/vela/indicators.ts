@@ -20,8 +20,9 @@ function cotHistory(id: string) {
     cotCache.set(id, fetch(`${base}/api/cot?id=${id}`).then(async (r) => {
       if (!r.ok) throw new Error("COT indisponible");
       const d = (await r.json()) as { history: { date: string; specNet: number }[] };
-      // Rapport arrêté le mardi, publié le vendredi : on l'applique à partir du vendredi (pas d'anticipation).
-      return d.history.map((h) => ({ t: Date.parse(h.date) + 3 * 86_400_000, net: h.specNet }));
+      // On applique le rapport à partir de sa publication, pas de sa date d'arrêté : trois jours plus tard
+      // jusqu'au 8 décembre 2026, deux jours depuis (rapports du mercredi et du vendredi).
+      return d.history.map((h) => ({ t: Date.parse(h.date) + (h.date > "2026-12-08" ? 2 : 3) * 86_400_000, net: h.specNet }));
     }).catch((e) => { cotCache.delete(id); throw e; }));
   }
   return cotCache.get(id)!;
@@ -53,7 +54,7 @@ registerNativeIndicator({
       try {
         const h = await cotHistory(m.id);
         series = h.map((p, i) => {
-          const win = h.slice(Math.max(0, i - weeks + 1), i + 1).map((x) => x.net);
+          const win = h.slice(0, i + 1).filter((x) => x.t > p.t - weeks * 7 * 86_400_000).map((x) => x.net);
           const lo = Math.min(...win), hi = Math.max(...win);
           const v = hi === lo ? 50 : ((p.net - lo) / (hi - lo)) * 100;
           return { t: p.t, v: m.inverse ? 100 - v : v };

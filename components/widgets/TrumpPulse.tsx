@@ -25,7 +25,7 @@ export default function TrumpPulse({ items, onPick }: { items: TrumpItem[]; onPi
   return (
     <div onMouseLeave={() => setHot(null)}>
       <p className="truncate text-[13px] text-dim">
-        {h?.top ? <><span className="text-mute">{timeAgo(h.top.date)}{h.n > 1 ? `, ${h.n} titres` : ""} : </span>{h.top.title}</> : "Ses 48 dernières heures. Choisis une barre, un post du fil ou un repère du graphique pour mesurer la réaction du marché."}
+        {h?.top ? <><span className="text-mute">{timeAgo(h.top.date)}{h.n > 1 ? `, ${h.n} titres` : ""} : </span>{h.top.title}</> : "Ses 48 dernières heures. Choisis une barre pour mesurer la réaction."}
       </p>
       <div className="mt-2 flex h-14 items-end gap-0.5 border-b border-line-2">
         {bars.map((b, k) => (
