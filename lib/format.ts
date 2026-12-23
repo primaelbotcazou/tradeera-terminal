@@ -1,8 +1,10 @@
+import { T, alpha } from "./theme";
+
 export const fmtNum = (v: number | null | undefined, d = 2) =>
   v == null || !isFinite(v) ? "—" : v.toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 export const fmtPct = (v: number | null | undefined, d = 2) =>
-  v == null || !isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${v.toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d })}%`;
+  v == null || !isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${v.toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d })} %`;
 
 export const fmtCompact = (v: number) => {
   const a = Math.abs(v);
@@ -33,12 +35,8 @@ export function countdown(iso: string) {
 
 export const MONTHS = ["Jan", "Fév", "Mar", "Avr", "Mai", "Juin", "Juil", "Août", "Sep", "Oct", "Nov", "Déc"];
 
-export const FLAGS: Record<string, string> = {
-  USD: "🇺🇸", EUR: "🇪🇺", GBP: "🇬🇧", JPY: "🇯🇵", CHF: "🇨🇭", CAD: "🇨🇦", AUD: "🇦🇺", NZD: "🇳🇿", CNY: "🇨🇳", ALL: "🌐",
-};
-
 export function heatColor(v: number, scale: number) {
   const t = Math.max(-1, Math.min(1, v / scale));
-  const a = 0.12 + Math.abs(t) * 0.68;
-  return t >= 0 ? `rgba(31,207,138,${a})` : `rgba(242,71,94,${a})`;
+  const a = 0.08 + Math.abs(t) * 0.6;
+  return alpha(t >= 0 ? T.up : T.down, a);
 }

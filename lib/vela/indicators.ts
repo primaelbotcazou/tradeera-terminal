@@ -71,11 +71,11 @@ registerNativeIndicator({
         return { time: b.time, value: j >= 0 ? series[j].v : null };
       });
       ctx.emit({
-        series: [{ id: sid(T, "COT"), title: "COT", paneId: "", kind: "line", points, style: { color: "#e8b64c", width: 2, lineStyle: "solid" } }],
+        series: [{ id: sid(T, "COT"), title: "COT", paneId: "", kind: "line", points, style: { color: "#d8a33f", width: 2, lineStyle: "solid" } }],
         priceLines: [
-          { id: sid(T, "80", "hline", 0), paneId: "", price: 80, lineStyle: "dashed", width: 1, color: "#1fcf8a" },
-          { id: sid(T, "20", "hline", 1), paneId: "", price: 20, lineStyle: "dashed", width: 1, color: "#f2475e" },
-          { id: sid(T, "50", "hline", 2), paneId: "", price: 50, lineStyle: "dotted", width: 1, color: "#6b7591" },
+          { id: sid(T, "80", "hline", 0), paneId: "", price: 80, lineStyle: "dashed", width: 1, color: "#3fb68b" },
+          { id: sid(T, "20", "hline", 1), paneId: "", price: 20, lineStyle: "dashed", width: 1, color: "#e5635f" },
+          { id: sid(T, "50", "hline", 2), paneId: "", price: 50, lineStyle: "dotted", width: 1, color: "#8087a0" },
         ],
       } as Parameters<NativeIndicatorContext["emit"]>[0]);
     };
@@ -130,9 +130,9 @@ registerNativeIndicator({
       });
       ctx.emit({
         series: [
-          mk(`EMA ${len.fast}`, ema(closes, len.fast), "#78a1f5", 1, 0),
+          mk(`EMA ${len.fast}`, ema(closes, len.fast), "#8fb0f7", 1, 0),
           mk(`EMA ${len.mid}`, ema(closes, len.mid), "#4a48e0", 2, 1),
-          mk(`EMA ${len.slow}`, ema(closes, len.slow), "#e8b64c", 2, 2),
+          mk(`EMA ${len.slow}`, ema(closes, len.slow), "#d8a33f", 2, 2),
         ],
       } as Parameters<NativeIndicatorContext["emit"]>[0]);
     };

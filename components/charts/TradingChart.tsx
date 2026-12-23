@@ -5,9 +5,11 @@ import { useApi } from "@/lib/useApi";
 import { useRealtime, type RealtimeState } from "@/lib/useRealtime";
 import { BY_ID } from "@/lib/instruments";
 import { fmtNum, fmtPct } from "@/lib/format";
-import { Skeleton, ErrorState } from "@/components/ui";
+import { Segmented, Skeleton, ErrorState } from "@/components/ui";
 import AssetPicker from "@/components/widgets/AssetPicker";
-import PriceChart, { type Candle, type ChartMarker } from "./PriceChart";
+import { useChartEvents, type ChartEvent, type Layers } from "@/lib/chartEvents";
+import { T } from "@/lib/theme";
+import PriceChart, { type Candle } from "./PriceChart";
 
 // Graphique complet : choix de l'actif, 9 unités de temps, moyennes mobiles, légende OHLC
 // et statut de fraîcheur de la donnée (en direct, différé, marché fermé).
@@ -29,13 +31,13 @@ export type Timeframe = (typeof TIMEFRAMES)[number]["id"];
 export const FAVORITES = ["XAUUSD", "NDX", "EURUSD", "SPX", "WTI", "BTCUSD"];
 
 const MAS = [
-  { id: "ema20", label: "MME 20", n: 20, color: "rgba(232,182,76,.9)" },
-  { id: "ema50", label: "MME 50", n: 50, color: "rgba(120,161,245,.9)" },
-  { id: "ema200", label: "MME 200", n: 200, color: "rgba(176,132,255,.85)" },
+  { id: "ema20", label: "MME 20", n: 20, color: T.gold },
+  { id: "ema50", label: "MME 50", n: 50, color: T.accent },
+  { id: "ema200", label: "MME 200", n: 200, color: "#c58bd6" },
 ];
 
 const SMA_PERIODS = [9, 20, 50, 100, 200];
-const SMA_COLORS = ["rgba(232,182,76,.95)", "rgba(120,161,245,.95)", "rgba(176,132,255,.9)"];
+const SMA_COLORS = [T.gold, T.accent, "#c58bd6"];
 
 function sma(cs: Candle[], n: number) {
   const out: { time: number; value: number }[] = [];
@@ -86,53 +88,56 @@ function useFlash(v?: number) {
   return dir;
 }
 
-const clock = (ms: number) => {
-  const d = new Date(ms);
-  return `${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}.${String(d.getMilliseconds()).padStart(3, "0")}`;
-};
-
-/** Qualité du flux : tick par tick ou cotation chaque seconde, débit et horodatage du dernier tick */
-function StreamInfo({ rt, history }: { rt: RealtimeState; history?: string }) {
-  if (rt.mode === "off" || !rt.tick) return null;
-  return (
-    <span className="num hidden items-center gap-1.5 text-mute sm:flex" title={`Flux temps réel : ${rt.source}${history ? `\nHistorique : ${history}` : ""}`}>
-      <span className={clsx("flex items-center gap-1 rounded px-1.5 py-px font-semibold ring-1 ring-inset",
-        rt.mode === "tick" ? "bg-electric/15 text-accent ring-electric-2/40" : "bg-panel-3 text-dim ring-line-2")}>
-        {rt.mode === "tick" ? (
-          <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
-        ) : null}
-        {rt.mode === "tick" ? "Tick par tick" : "Chaque seconde"}
-      </span>
-      {rt.live && <span><b className="font-semibold text-dim">{rt.tps}</b> {rt.mode === "tick" ? "ticks/s" : "maj/s"}</span>}
-      <span className="text-mute/80">{clock(rt.tick.ms)}</span>
-    </span>
-  );
+/** État du flux : une phrase courte, le détail (source, débit) en info-bulle */
+function StreamInfo({ rt, history, fr }: { rt: RealtimeState; history?: string; fr: { label: string; tone: "up" | "gold" | "down" | "neutral" } }) {
+  const detail = [
+    rt.mode !== "off" && rt.tick ? `Flux : ${rt.source}, ${rt.mode === "tick" ? "chaque transaction" : "une cotation par seconde"}` : null,
+    history ? `Historique : ${history}` : null,
+  ].filter(Boolean).join("\n");
+  return <span title={detail}><FreshDot {...fr} /></span>;
 }
 
 export function FreshDot({ label, tone }: { label: string; tone: "up" | "gold" | "down" | "neutral" }) {
   return (
-    <span className={clsx("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset",
-      tone === "up" ? "bg-up/10 text-up ring-up/25" : tone === "gold" ? "bg-gold/10 text-gold ring-gold/25" : tone === "down" ? "bg-down/10 text-down ring-down/25" : "bg-panel-3 text-dim ring-line-2")}>
-      <span className={clsx("h-1.5 w-1.5 rounded-full", tone === "up" ? "live-dot bg-up" : tone === "gold" ? "bg-gold" : tone === "down" ? "bg-down" : "bg-mute")} />
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] text-dim">
+      <span className={clsx("h-1.5 w-1.5 rounded-full", tone === "up" ? "bg-up" : tone === "gold" ? "bg-gold" : tone === "down" ? "bg-down" : "bg-mute")} />
       {label}
     </span>
   );
 }
 
+const LAYERS: { id: keyof Layers; label: string }[] = [{ id: "eco", label: "Publications" }, { id: "news", label: "Actualités" }, { id: "trump", label: "Trump" }];
+const LAYER_KEY = "olin-chart-layers";
+
+/** Case à cocher sous forme de texte, avec l'échantillon de couleur de la série */
+function Toggle({ on, onClick, color, children }: { on: boolean; onClick: () => void; color?: string; children: React.ReactNode }) {
+  return (
+    <button onClick={onClick} aria-pressed={on} className={clsx("flex items-center gap-1.5 whitespace-nowrap py-1", on ? "text-fg" : "text-mute hover:text-dim")}>
+      {color ? <span className="h-0.5 w-3" style={{ background: on ? color : T.line2 }} />
+        : <span className={clsx("grid h-3.5 w-3.5 place-items-center rounded-xs border", on ? "border-electric-2 bg-electric-2" : "border-line-2")}>
+          {on && <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#fff" strokeWidth="2"><path d="m2.5 6 2.5 2.5 4.5-5" /></svg>}
+        </span>}
+      {children}
+    </button>
+  );
+}
+
 export default function TradingChart({
-  asset, onAsset, tf: tfProp, onTf, markers, onMarkerClick, height = 460, title, favorites = FAVORITES, defaultMas = ["ema20", "ema50"], minimal = false,
+  asset, onAsset, tf: tfProp, onTf, events: ownEvents, selectedId, focusId, onEventClick, height = 460, favorites = FAVORITES, defaultMas = ["ema20", "ema50"], minimal = false,
 }: {
   asset: string;
   onAsset: (id: string) => void;
   tf?: Timeframe;
   onTf?: (tf: Timeframe) => void;
-  markers?: ChartMarker[];
-  onMarkerClick?: (id: string) => void;
+  /** Événements imposés par la page ; sinon publications, actualités et posts de Trump, au choix de l'utilisateur */
+  events?: ChartEvent[];
+  selectedId?: string | null;
+  focusId?: string | null;
+  onEventClick?: (e: ChartEvent) => void;
   height?: number;
-  title?: React.ReactNode;
   favorites?: string[];
   defaultMas?: string[];
-  /** Version épurée (prototype) : pas d'indicateurs ni de volume, seulement des SMA à ajouter */
+  /** Version épurée (client) : pas de volume ni de MME, seulement des SMA à ajouter */
   minimal?: boolean;
 }) {
   const [tfState, setTfState] = useState<Timeframe>(tfProp ?? "15m");
@@ -144,6 +149,11 @@ export default function TradingChart({
   useEffect(() => setLiveBar(null), [asset, tf]);
   const ins = BY_ID[asset];
   const tfMin = TIMEFRAMES.find((t) => t.id === tf)!.min;
+  const [layers, setLayers] = useState<Layers>({ eco: true, news: true, trump: true });
+  useEffect(() => { try { const v = JSON.parse(localStorage.getItem(LAYER_KEY) || "null"); if (v) setLayers((l) => ({ ...l, ...v })); } catch {} }, []);
+  const toggleLayer = (id: keyof Layers) => setLayers((l) => { const n = { ...l, [id]: !l[id] }; try { localStorage.setItem(LAYER_KEY, JSON.stringify(n)); } catch {} return n; });
+  const allEvents = useChartEvents(asset, tfMin, layers);
+  const events = ownEvents ?? allEvents;
   const { data: raw, error } = useApi<{ id?: string; interval?: string; candles: Candle[]; source?: string }>(`/api/candles?id=${asset}&interval=${tf}`, tfMin <= 5 ? 10 : tfMin < 1440 ? 30 : 120);
   // Temps réel : chaque transaction (crypto, or et EUR/USD recalés sur le spot), sinon cotation chaque seconde
   const rt = useRealtime(asset);
@@ -173,89 +183,72 @@ export default function TradingChart({
   const fr = freshness(last?.time, tfMin, rt.live);
   const flash = useFlash(hover ? undefined : live?.price);
 
+  const price = live?.price ?? last?.close;
+  const dayChg = liveBar?.close ?? last?.close;
+
   return (
     <div className="flex min-w-0 flex-col">
-      {/* Barre d'outils */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-        {title}
-        <div className="flex flex-wrap items-center gap-1">
+      <div data-toolbar>
+      {/* Actif, prix, unité de temps */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-5 pt-3">
+        <AssetPicker value={asset} onChange={onAsset} large />
+        {price != null && dayChg != null && (
+          <span className={clsx("num text-[24px] font-semibold leading-none transition-colors duration-300", flash === "up" ? "text-up" : flash === "down" ? "text-down" : "text-fg")}>{fmtNum(price, digits)}</span>
+        )}
+        <StreamInfo rt={rt} history={data?.source} fr={fr} />
+        <div className="no-bar -mx-2 max-w-full overflow-x-auto sm:ml-auto">
+          <div className="w-max"><Segmented value={tf} onChange={setTf} size="xs" options={TIMEFRAMES.map((t) => ({ value: t.id, label: t.label }))} /></div>
+        </div>
+      </div>
+
+      {/* Marchés favoris, couches du graphique */}
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-5 pb-2 pt-1 text-[13px]">
+        <div className="no-bar flex max-w-full gap-4 overflow-x-auto">
           {favorites.map((id) => (
-            <button key={id} onClick={() => onAsset(id)}
-              className={clsx("rounded-md px-2 py-1 text-[11.5px] font-semibold transition-colors",
-                id === asset ? "bg-electric/30 text-white ring-1 ring-inset ring-electric-2/60" : "text-dim hover:bg-panel-2 hover:text-fg")}>
-              {BY_ID[id]?.name}
-            </button>
+            <button key={id} onClick={() => onAsset(id)} className={clsx("whitespace-nowrap py-1", id === asset ? "font-semibold text-accent" : "text-dim hover:text-fg")}>{BY_ID[id]?.name}</button>
           ))}
-          <AssetPicker value={asset} onChange={onAsset} />
         </div>
-        <div className="ml-auto flex items-center gap-2">
-          <div className="flex max-w-full overflow-x-auto rounded-lg border border-line bg-panel-2 p-0.5">
-            {TIMEFRAMES.map((t) => (
-              <button key={t.id} onClick={() => setTf(t.id)}
-                className={clsx("num rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors", t.id === tf ? "bg-electric text-white shadow-[0_0_12px_-2px_rgba(52,50,199,.9)]" : "text-mute hover:text-fg")}>
-                {t.label}
-              </button>
-            ))}
-          </div>
+        <div className="no-bar flex max-w-full items-center gap-4 overflow-x-auto sm:ml-auto">
+          {!ownEvents && LAYERS.map((l) => <Toggle key={l.id} on={layers[l.id]} onClick={() => toggleLayer(l.id)}>{l.label}</Toggle>)}
+          {!ownEvents && <span className="h-4 w-px shrink-0 bg-line-2" />}
+          {minimal ? (
+            <>
+              {smas.map((n, i) => (
+                <span key={i} className="flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="h-0.5 w-3" style={{ background: SMA_COLORS[i % SMA_COLORS.length] }} />
+                  <label>Moyenne <select value={n} onChange={(e) => setSmas((l) => l.map((x, j) => (j === i ? Number(e.target.value) : x)))} className="num bg-transparent text-fg">
+                    {SMA_PERIODS.map((p) => <option key={p} value={p} className="bg-panel-2">{p}</option>)}
+                  </select></label>
+                  <button onClick={() => setSmas((l) => l.filter((_, j) => j !== i))} className="px-1 text-mute hover:text-fg" aria-label={`Retirer la moyenne ${n}`}>×</button>
+                </span>
+              ))}
+              {smas.length < 3 && (
+                <button onClick={() => setSmas((l) => [...l, SMA_PERIODS.find((p) => !l.includes(p) && p >= 20) ?? 20])} className="whitespace-nowrap py-1 text-dim hover:text-fg">Ajouter une moyenne</button>
+              )}
+            </>
+          ) : MAS.map((m) => (
+            <Toggle key={m.id} color={m.color} on={mas.has(m.id)} onClick={() => setMas((s) => { const n = new Set(s); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}>{m.label}</Toggle>
+          ))}
         </div>
       </div>
-
-      {/* Légende OHLC + moyennes + statut */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-2 text-[11px]">
-        <span className="font-display text-[15px] text-fg">{ins?.name}</span>
-        {!hover && (live?.price ?? last?.close) != null && (
-          <span className={clsx("num -my-0.5 rounded px-1.5 py-0.5 text-[15px] font-semibold transition-colors duration-300",
-            flash === "up" ? "bg-up/20 text-up" : flash === "down" ? "bg-down/20 text-down" : "text-fg")}>
-            {fmtNum(live?.price ?? last!.close, digits)}
-          </span>
-        )}
-        {bar && (
-          <span className="num flex flex-wrap gap-x-2.5 text-mute">
-            <span>O <b className="font-semibold text-dim">{fmtNum(bar.open, digits)}</b></span>
-            <span>H <b className="font-semibold text-dim">{fmtNum(bar.high, digits)}</b></span>
-            <span>B <b className="font-semibold text-dim">{fmtNum(bar.low, digits)}</b></span>
-            <span>C <b className={clsx("font-semibold", (chg ?? 0) >= 0 ? "text-up" : "text-down")}>{fmtNum(bar.close, digits)}</b></span>
-            {chg != null && <b className={clsx("font-semibold", chg >= 0 ? "text-up" : "text-down")}>{fmtPct(chg)}</b>}
-          </span>
-        )}
-        {minimal ? (
-          <span className="flex flex-wrap items-center gap-1">
-            {smas.map((n, i) => (
-              <span key={i} className="flex items-center gap-1 rounded-md border border-line bg-panel-2 py-0.5 pl-1.5 pr-1 font-semibold">
-                <span className="h-0.5 w-3 rounded" style={{ background: SMA_COLORS[i % SMA_COLORS.length] }} />SMA
-                <select value={n} onChange={(e) => setSmas((l) => l.map((x, j) => (j === i ? Number(e.target.value) : x)))}
-                  className="num bg-transparent text-fg outline-none">
-                  {SMA_PERIODS.map((p) => <option key={p} value={p} className="bg-panel">{p}</option>)}
-                </select>
-                <button onClick={() => setSmas((l) => l.filter((_, j) => j !== i))} className="px-0.5 text-mute hover:text-down" aria-label="Retirer">×</button>
-              </span>
-            ))}
-            {smas.length < 3 && (
-              <button onClick={() => setSmas((l) => [...l, SMA_PERIODS.find((p) => !l.includes(p) && p >= 20) ?? 20])}
-                className="rounded-md border border-dashed border-line-2 px-2 py-0.5 font-semibold text-dim transition hover:border-accent hover:text-fg">+ SMA</button>
-            )}
-          </span>
-        ) : (
-        <span className="flex items-center gap-1">
-          {MAS.map((m) => (
-            <button key={m.id} onClick={() => setMas((s) => { const n = new Set(s); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}
-              className={clsx("flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold transition-colors", mas.has(m.id) ? "text-fg" : "text-mute/70 line-through")}>
-              <span className="h-0.5 w-3 rounded" style={{ background: m.color }} />{m.label}
-            </button>
-          ))}
-        </span>
-        )}
-        <span className="ml-auto flex items-center gap-2">
-          <StreamInfo rt={rt} history={data?.source} />
-          <FreshDot {...fr} />
-        </span>
       </div>
 
-      {error ? <div className="p-4"><ErrorState error={error} hint="Essaie une autre unité de temps : certaines sources n'ont pas tout l'historique intraday." /></div>
-        : !candles.length ? <div style={{ height }} className="p-4"><Skeleton className="h-full" /></div>
+      {error ? <div className="p-5"><ErrorState error={error} hint="Essaie une autre unité de temps : certaines sources n'ont pas tout l'historique intraday." /></div>
+        : !candles.length ? <div style={{ height }} className="p-5"><Skeleton className="h-full" /></div>
         : (
-          <PriceChart key={`${asset}-${tf}`} candles={candles} markers={markers} height={height} intraday={tfMin < 1440}
-            digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal} onCrosshair={setHover} onMarkerClick={onMarkerClick} barSeconds={tfMin * 60} countdown={rt.live} onBar={setLiveBar} />
+          <div className="relative">
+            {bar && (
+              <p className="num pointer-events-none absolute left-5 top-2 z-10 flex flex-wrap gap-x-3 text-[13px] text-mute">
+                <span className="hidden sm:inline">O <span className="text-dim">{fmtNum(bar.open, digits)}</span></span>
+                <span>H <span className="text-dim">{fmtNum(bar.high, digits)}</span></span>
+                <span>B <span className="text-dim">{fmtNum(bar.low, digits)}</span></span>
+                <span>C <span className="text-dim">{fmtNum(bar.close, digits)}</span></span>
+                {chg != null && <span className={clsx("font-semibold", chg >= 0 ? "text-up" : "text-down")}>{fmtPct(chg)}</span>}
+              </p>
+            )}
+            <PriceChart key={`${asset}-${tf}`} candles={candles} events={events} selectedId={selectedId} focusId={focusId} onEventClick={onEventClick} assetName={ins?.name} height={height} intraday={tfMin < 1440}
+              digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal} onCrosshair={setHover} barSeconds={tfMin * 60} countdown={rt.live} onBar={setLiveBar} />
+          </div>
         )}
     </div>
   );

@@ -5,22 +5,28 @@ import { LineChart, BarChart, HeatmapChart, TreemapChart } from "echarts/charts"
 import { GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, MarkLineComponent, VisualMapComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import type { EChartsCoreOption } from "echarts/core";
+import { T, alpha } from "@/lib/theme";
 
 echarts.use([LineChart, BarChart, HeatmapChart, TreemapChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, MarkLineComponent, VisualMapComponent, CanvasRenderer]);
 
 export const AXIS = {
-  axisLine: { lineStyle: { color: "#1a2230" } },
+  axisLine: { lineStyle: { color: T.line2 } },
   axisTick: { show: false },
-  axisLabel: { color: "#566174", fontSize: 10, fontFamily: "JetBrains Mono Variable, monospace" },
-  splitLine: { lineStyle: { color: "#121925" } },
+  axisLabel: { color: T.mute, fontSize: 12, fontFamily: T.font },
+  splitLine: { lineStyle: { color: alpha(T.line, 0.7) } },
 };
+
+export const LEGEND = { top: 0, left: 0, textStyle: { color: T.dim, fontSize: 13, fontFamily: T.font }, itemWidth: 14, itemHeight: 3, itemGap: 18, icon: "rect" };
 
 export const TOOLTIP = {
   trigger: "axis" as const,
-  backgroundColor: "rgba(10,14,20,.96)",
-  borderColor: "#243042",
-  textStyle: { color: "#e7ecf3", fontSize: 11, fontFamily: "Inter Variable, sans-serif" },
-  axisPointer: { type: "cross" as const, lineStyle: { color: "#3a475c" }, crossStyle: { color: "#3a475c" }, label: { backgroundColor: "#1a2230" } },
+  backgroundColor: T.raised,
+  borderColor: T.line2,
+  borderRadius: 4,
+  shadowBlur: 0, shadowColor: "transparent",
+  extraCssText: "box-shadow:none",
+  textStyle: { color: T.fg, fontSize: 13, fontFamily: T.font },
+  axisPointer: { type: "line" as const, lineStyle: { color: T.line2, type: "solid" as const }, crossStyle: { color: T.line2 }, label: { backgroundColor: T.line2 } },
 };
 
 export default function EChart({ option, height = 320, className }: { option: EChartsCoreOption; height?: number | string; className?: string }) {
@@ -34,7 +40,9 @@ export default function EChart({ option, height = 320, className }: { option: EC
     return () => { ro.disconnect(); inst.current?.dispose(); };
   }, []);
   useEffect(() => {
-    inst.current?.setOption({ backgroundColor: "transparent", animationDuration: 500, textStyle: { fontFamily: "Inter Variable, sans-serif" }, ...option }, true);
+    inst.current?.setOption({ backgroundColor: "transparent", animation: false, textStyle: { fontFamily: T.font }, ...option }, true);
+    // Le canvas mesure le texte tout de suite : on redessine quand la police est chargée
+    void document.fonts?.ready.then(() => inst.current?.resize());
   }, [option]);
   return <div ref={el} className={className} style={{ height, width: "100%" }} />;
 }

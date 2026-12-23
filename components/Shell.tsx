@@ -3,26 +3,32 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
 import { useEffect, useState, type ReactNode } from "react";
-import TickerTape from "./TickerTape";
+import QuoteStrip from "./QuoteStrip";
 import AlertCenter from "@/components/AlertCenter";
-import { ACCESS_COOKIE, BRANDS, editionOf, isModuleOpen, type Edition } from "@/lib/modules";
+import { ACCESS_COOKIE, editionOf, isModuleOpen, type Edition } from "@/lib/modules";
 import CommandPalette from "./CommandPalette";
 
-const NAV = [
-  { href: "/", label: "Vue d'ensemble", icon: "M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z" },
-  { href: "/chart", label: "Graphique", icon: "M4 4v16h16M8 15l3-4 3 2 5-7" },
-  { href: "/cot", label: "COT Positioning", icon: "M4 19V9m5 10V5m5 14v-7m5 7V3" },
-  { href: "/macro", label: "Macro Pulse", icon: "M3 17l5-6 4 4 5-8 4 5M3 21h18" },
-  { href: "/trump", label: "Trump Monitor", icon: "M4 5h16v10H8l-4 4V5Zm4 4h8m-8 3h5" },
-  { href: "/calendar", label: "Calendrier éco", icon: "M7 3v3m10-3v3M4 8h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm3 7h2m4 0h2m-8 4h2m4 0h2" },
-  { href: "/heatmap", label: "Heatmap macro", icon: "M3 3h8v8H3V3Zm10 0h8v5h-8V3Zm0 7h8v11h-8V10ZM3 13h8v8H3v-8Z" },
-  { href: "/seasonality", label: "Saisonnalité", icon: "M12 3a9 9 0 1 0 9 9M12 3v9h9M12 3a9 9 0 0 1 9 9" },
-  { href: "/options", label: "Options Flow", icon: "M4 20 10 8l4 6 6-10M14 4h6v6" },
-  { href: "/copier", label: "Trade Copier", icon: "M8 8h10v12H8zM6 16H4V4h12v2" },
+const GROUPS: { title: string; items: { href: string; label: string; short?: string }[] }[] = [
+  { title: "Marchés", items: [
+    { href: "/", label: "Vue d'ensemble", short: "Accueil" },
+    { href: "/chart", label: "Graphique" },
+    { href: "/heatmap", label: "Heatmap macro" },
+    { href: "/seasonality", label: "Saisonnalité" },
+  ] },
+  { title: "Positionnement", items: [
+    { href: "/cot", label: "COT Positioning", short: "COT" },
+    { href: "/options", label: "Options Flow" },
+  ] },
+  { title: "Actualité", items: [
+    { href: "/macro", label: "Macro Pulse", short: "Macro" },
+    { href: "/calendar", label: "Calendrier éco" },
+    { href: "/trump", label: "Trump Monitor", short: "Trump" },
+  ] },
+  { title: "Exécution", items: [{ href: "/copier", label: "Trade Copier" }] },
 ];
-
-const MOBILE_NAV = ["/", "/chart", "/cot", "/trump"];
-const SHORT: Record<string, string> = { "/": "Accueil", "/chart": "Graphique", "/cot": "COT", "/trump": "Trump" };
+const NAV = GROUPS.flatMap((g) => g.items);
+/** Onglets du bas sur téléphone */
+const MOBILE: Record<Edition, string[]> = { full: ["/", "/chart", "/cot", "/trump"], client: ["/chart", "/cot", "/macro", "/trump"] };
 
 const SESSIONS = [
   { name: "Sydney", tz: "Australia/Sydney", open: 7, close: 16 },
@@ -31,31 +37,37 @@ const SESSIONS = [
   { name: "New York", tz: "America/New_York", open: 8, close: 17 },
 ];
 
+/** Heure des grandes places ; celles qui sont ouvertes ressortent */
 function Sessions() {
   const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
     setNow(new Date());
-    const t = setInterval(() => setNow(new Date()), 1000);
+    const t = setInterval(() => setNow(new Date()), 5000);
     return () => clearInterval(t);
   }, []);
-  if (!now) return <div className="h-5 w-72" />;
+  if (!now) return null;
   return (
-    <div className="hidden items-center gap-4 xl:flex">
+    <div className="num hidden items-center gap-5 text-[13px] xl:flex">
       {SESSIONS.map((s) => {
         const parts = new Intl.DateTimeFormat("fr-FR", { timeZone: s.tz, hour: "2-digit", minute: "2-digit", weekday: "short", hour12: false }).formatToParts(now);
-        const h = Number(parts.find((p) => p.type === "hour")?.value);
-        const wd = parts.find((p) => p.type === "weekday")?.value || "";
-        const weekend = /sam|dim/i.test(wd);
-        const open = !weekend && h >= s.open && h < s.close;
+        const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+        const open = !/sam|dim/i.test(get("weekday")) && Number(get("hour")) >= s.open && Number(get("hour")) < s.close;
         return (
-          <div key={s.name} className="flex items-center gap-1.5 text-[11px]">
-            <span className={clsx("h-1.5 w-1.5 rounded-full", open ? "bg-up live-dot" : "bg-mute")} />
-            <span className={open ? "text-fg" : "text-mute"}>{s.name}</span>
-            <span className="num text-mute">{new Intl.DateTimeFormat("fr-FR", { timeZone: s.tz, hour: "2-digit", minute: "2-digit" }).format(now)}</span>
-          </div>
+          <span key={s.name} className={open ? "text-fg" : "text-mute"} title={open ? "Séance ouverte" : "Séance fermée"}>
+            {s.name} <span className={open ? "font-semibold" : ""}>{get("hour")}:{get("minute")}</span>
+          </span>
         );
       })}
-      <span className="num text-[11px] text-dim">{now.toLocaleTimeString("fr-FR")}</span>
+    </div>
+  );
+}
+
+function Brand({ logo }: { logo: string | null }) {
+  return (
+    <div className="flex h-14 items-center gap-3 bg-electric px-5 text-white">
+      {/* Logo Olinvest : déposer le fichier dans public/logo.png pour l'afficher */}
+      {logo && <img src={logo} alt="Olinvest" className="h-8 w-8 object-contain" />}
+      <p className="font-display text-[25px] leading-none">Olin Terminal</p>
     </div>
   );
 }
@@ -71,106 +83,75 @@ export default function Shell({ children }: { children: ReactNode }) {
     img.onload = () => setLogo(src);
     img.src = src;
   }, []);
-  // Version présentation : seuls les modules ouverts apparaissent dans la navigation
-  // L'édition est lue dans le cookie après le premier rendu : la marque et le menu restent masqués
-  // jusque-là, pour ne jamais montrer un instant ceux d'une autre édition
-  const [edition, setEdition] = useState<Edition>("full");
-  const [known, setKnown] = useState(false);
+  // L'édition est lue dans le cookie après le premier rendu : le menu reste vide jusque-là,
+  // pour ne jamais montrer un instant celui d'une autre édition
+  const [edition, setEdition] = useState<Edition | null>(null);
   useEffect(() => {
-    const v = document.cookie.split("; ").find((c) => c.startsWith(`${ACCESS_COOKIE}=`))?.split("=")[1];
-    setEdition(editionOf(v));
-    setKnown(true);
+    setEdition(editionOf(document.cookie.split("; ").find((c) => c.startsWith(`${ACCESS_COOKIE}=`))?.split("=")[1]));
   }, [path]);
   const full = edition === "full";
-  const proto = edition === "proto";
-  const brand = BRANDS[edition];
-  useEffect(() => { if (proto) document.title = brand.title; }, [proto, brand, path]);
-  const nav = NAV.filter((n) => isModuleOpen(n.href, edition));
+  const groups = edition ? GROUPS.map((g) => ({ ...g, items: g.items.filter((n) => isModuleOpen(n.href, edition)) })).filter((g) => g.items.length) : [];
+  const nav = groups.flatMap((g) => g.items);
   const current = NAV.find((n) => (n.href === "/" ? path === "/" : path.startsWith(n.href)));
+  const tabs = edition ? MOBILE[edition] : [];
+
   return (
     <div className="flex min-h-screen">
-      <aside className={clsx(
-        "fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-line bg-[#05071c]/95 backdrop-blur transition-transform lg:translate-x-0",
-        open ? "translate-x-0" : "-translate-x-full",
-      )}>
-        <div className={clsx("flex h-14 items-center gap-2.5 border-b border-line px-5 transition-opacity", known ? "opacity-100" : "opacity-0")}>
-          <div className="brand-grad relative grid h-9 w-9 place-items-center overflow-hidden rounded-lg ring-1 ring-electric-2/50 shadow-[0_0_24px_-4px_rgba(52,50,199,.9)]">
-            <span className="font-display text-[20px] text-white">{brand.letter}</span>
-            {/* Logo Olinvest : déposer le fichier dans public/logo.png pour l'afficher */}
-            {logo && !proto && <img src={logo} alt="Olinvest" className="absolute inset-0 h-full w-full bg-[#0a0d2e] object-contain p-1" />}
-          </div>
-          <div>
-            <p className="font-display text-[22px] leading-none text-white">{brand.name}</p>
-            <p className="-mt-0.5 mt-0.5 text-[10px] font-semibold uppercase tracking-[0.28em] text-accent">{brand.sub}</p>
-          </div>
-        </div>
-        <nav className={clsx("flex-1 space-y-0.5 p-3 transition-opacity", known ? "opacity-100" : "opacity-0")}>
-          <p className="px-3 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-mute">Modules</p>
-          {nav.map((n) => {
-            const active = n === current;
-            return (
-              <Link key={n.href} href={n.href} onClick={() => setOpen(false)}
-                className={clsx(
-                  "group flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors",
-                  active ? "bg-electric/25 text-white ring-1 ring-inset ring-electric-2/60 shadow-[0_0_18px_-8px_rgba(52,50,199,1)]" : "text-dim hover:bg-panel-2 hover:text-fg",
-                )}>
-                <svg viewBox="0 0 24 24" className={clsx("h-4 w-4 shrink-0", active ? "text-accent" : "text-mute group-hover:text-dim")} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d={n.icon} />
-                </svg>
-                {n.label}
-              </Link>
-            );
-          })}
+      <aside className={clsx("fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-line bg-rail lg:translate-x-0", open ? "translate-x-0" : "-translate-x-full")}>
+        <Brand logo={logo} />
+        <nav className="flex-1 overflow-y-auto pb-6 pt-1 lg:pt-3">
+          {groups.map((g) => (
+            <div key={g.title} className={full ? "pt-5" : ""}>
+              {full && <p className="px-5 pb-1 text-[13px] text-mute">{g.title}</p>}
+              {g.items.map((n) => (
+                <Link key={n.href} href={n.href} onClick={() => setOpen(false)} aria-current={n === current ? "page" : undefined}
+                  className={clsx("block px-5 py-2 text-[15px] font-medium", n === current ? "bg-electric text-white" : "text-dim hover:bg-panel-2 hover:text-fg")}>
+                  {n.label}
+                </Link>
+              ))}
+            </div>
+          ))}
         </nav>
-        <div className="border-t border-line p-4 text-[10.5px] leading-relaxed text-mute">
-          {proto ? <>Prototype v0.1 · en développement.<br />Prochains modules : positionnement COT, macro, calendrier économique.</> : "Données : CFTC, FRED, CBOE, Yahoo Finance, Binance, ForexFactory, Truth Social, Google News."}
-          <br />Informations à titre indicatif, pas un conseil en investissement.
-        </div>
+        <p className="px-5 py-4 text-[12px] leading-relaxed text-mute">Informations indicatives, pas un conseil en investissement.</p>
       </aside>
       {open && <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setOpen(false)} />}
 
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-60">
-        <header className="sticky top-0 z-20 border-b border-line bg-bg/85 backdrop-blur-xl">
-          <div className="flex h-14 items-center gap-4 px-4 lg:px-6">
-            <button className="rounded-md p-1.5 text-dim hover:bg-panel-2 lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
+      <div className="flex min-w-0 flex-1 flex-col lg:pl-56">
+        <header className="sticky top-0 z-20 border-b border-line bg-bg">
+          <div className="flex h-14 items-center gap-5 px-5">
+            <button className="-ml-2 p-2 text-dim lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
             </button>
-            <h1 className="font-display text-[24px] leading-none text-white">{current && isModuleOpen(current.href, edition) ? current.label : brand.title}</h1>
-            {proto && <span className="rounded-md bg-gold/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gold ring-1 ring-inset ring-gold/25">Prototype</span>}
-            <button onClick={() => window.dispatchEvent(new Event("open-palette"))}
-              className="ml-4 hidden items-center gap-2 rounded-lg border border-line bg-panel-2/70 px-3 py-1.5 text-[12px] text-mute transition hover:border-line-2 hover:text-dim md:flex">
-              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-              Rechercher<span className="ml-6 flex gap-0.5"><kbd>⌘</kbd><kbd>K</kbd></span>
-            </button>
-            <div className="ml-auto flex items-center gap-3"><Sessions />{full && <AlertCenter />}</div>
+            <h1 className="font-display truncate text-[26px] leading-none text-fg">{edition ? (current && isModuleOpen(current.href, edition) ? current.label : "Olin Terminal") : ""}</h1>
+            <div className="ml-auto flex items-center gap-6">
+              <Sessions />
+              {full && (
+                <button onClick={() => window.dispatchEvent(new Event("open-palette"))} className="hidden items-center gap-2 text-[13px] text-dim hover:text-fg md:flex">
+                  Rechercher <kbd>⌘K</kbd>
+                </button>
+              )}
+              {full && <AlertCenter />}
+            </div>
           </div>
-          {known && full && <TickerTape />}
+          {full && <QuoteStrip />}
         </header>
-        <main className="flex-1 p-4 pb-24 lg:p-6 lg:pb-6">{children}</main>
-        {/* Mobile : navigation basse façon application */}
-        <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/90 backdrop-blur-xl lg:hidden">
-          <div className="flex [&>*]:flex-1">
-            {MOBILE_NAV.filter((h) => isModuleOpen(h, edition)).map((href) => {
+        <main className="flex-1 pb-16 lg:pb-0">{children}</main>
+        {/* Téléphone : onglets en bas */}
+        <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-rail lg:hidden">
+          <div className="flex">
+            {tabs.map((href) => {
               const n = NAV.find((x) => x.href === href)!;
-              const active = n === current;
               return (
-                <Link key={href} href={href} className={clsx("flex flex-col items-center gap-0.5 py-2 text-[10px] font-medium transition-colors", active ? "text-white" : "text-mute")}>
-                  <span className={clsx("grid h-7 w-11 place-items-center rounded-full transition-colors", active && "bg-electric/40 shadow-[0_0_16px_-4px_rgba(74,72,224,.9)]")}>
-                    <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={n.icon} /></svg>
-                  </span>
-                  {SHORT[href] ?? n.label}
+                <Link key={href} href={href} aria-current={n === current ? "page" : undefined}
+                  className={clsx("flex-1 border-t-2 py-3.5 text-center text-[13px] font-medium", n === current ? "border-electric-2 text-fg" : "border-transparent text-mute")}>
+                  {n.short ?? n.label}
                 </Link>
               );
             })}
-            <button onClick={() => setOpen(true)} className={clsx("flex flex-col items-center gap-0.5 py-2 text-[10px] font-medium", !MOBILE_NAV.includes(current?.href ?? "") ? "text-white" : "text-mute")}>
-              <span className={clsx("grid h-7 w-11 place-items-center rounded-full", !MOBILE_NAV.includes(current?.href ?? "") && "bg-electric/40")}>
-                <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></svg>
-              </span>
-              Plus
-            </button>
+            {full && <button onClick={() => setOpen(true)} className={clsx("flex-1 border-t-2 py-3.5 text-[13px] font-medium", current && !tabs.includes(current.href) ? "border-electric-2 text-fg" : "border-transparent text-mute")}>Plus</button>}
           </div>
         </nav>
-        <CommandPalette nav={nav} />
+        {full && <CommandPalette nav={nav} />}
       </div>
     </div>
   );

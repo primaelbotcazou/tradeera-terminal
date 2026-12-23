@@ -2,14 +2,21 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
-import { Panel, Segmented, Skeleton, ErrorState, Badge } from "@/components/ui";
+import { Panel, Segmented, Skeleton, ErrorState, Fact, Bar, Ccy } from "@/components/ui";
 import { useMounted } from "@/lib/useMounted";
-import { countdown, FLAGS } from "@/lib/format";
+import { countdown } from "@/lib/format";
 
 interface CalEvent { id: string; title: string; currency: string; date: string; impact: "High" | "Medium" | "Low" | "Holiday"; forecast: string; previous: string; actual?: string }
 
 const CCYS = ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "CNY"];
-const IMPACT = { High: { label: "Fort", cls: "bg-down", tone: "down" }, Medium: { label: "Moyen", cls: "bg-gold", tone: "gold" }, Low: { label: "Faible", cls: "bg-mute", tone: "neutral" }, Holiday: { label: "Férié", cls: "bg-blue", tone: "blue" } } as const;
+const IMPACT = { High: { label: "Fort", level: 3 }, Medium: { label: "Moyen", level: 2 }, Low: { label: "Faible", level: 1 }, Holiday: { label: "Férié", level: 0 } } as const;
+
+/** Trois traits, remplis selon l'impact */
+function Impact({ i }: { i: CalEvent["impact"] }) {
+  const n = IMPACT[i].level;
+  if (!n) return <span className="text-[13px] text-mute">Férié</span>;
+  return <span title={`Impact ${IMPACT[i].label.toLowerCase()}`} className="inline-flex items-end gap-0.5">{[6, 9, 12].map((h, k) => <span key={h} className={clsx("w-1", k < n ? (n === 3 ? "bg-down" : n === 2 ? "bg-gold" : "bg-mute") : "bg-panel-3")} style={{ height: h }} />)}</span>;
+}
 
 export default function CalendarPage() {
   const { data, error, isLoading } = useApi<CalEvent[]>("/api/calendar", 300);
@@ -35,70 +42,70 @@ export default function CalendarPage() {
   const next = events.find((e) => e.id === nextId);
   const toggle = (c: string) => setCcys((s) => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; });
 
+  const load = CCYS.map((c) => [c, (data || []).filter((e) => e.currency === c && e.impact === "High").length] as const).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
+
   return (
-    <div className="grid gap-4 fade-in xl:grid-cols-[1fr_320px]">
-      <Panel title="Calendrier économique" subtitle={`Heure locale${mounted ? ` (${Intl.DateTimeFormat().resolvedOptions().timeZone})` : ""} · semaine en cours et suivante`} bodyClass="p-0"
-        right={<Segmented value={impact} onChange={setImpact} size="xs" options={[{ value: "all", label: "Tous" }, { value: "medium", label: "Moyen +" }, { value: "high", label: "Fort" }]} />}>
-        <div className="flex flex-wrap gap-1 border-b border-line px-4 py-2">
-          {CCYS.map((c) => (
-            <button key={c} onClick={() => toggle(c)} className={clsx("rounded-md px-2 py-1 text-[11px] font-semibold ring-1 ring-inset", ccys.has(c) ? "bg-panel-3 text-fg ring-line-2" : "text-mute ring-transparent")}>
-              {FLAGS[c]} {c}
-            </button>
-          ))}
+    <div className="desk xl:grid-cols-[minmax(0,1fr)_320px]">
+      <section className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-5 py-2">
+          <div className="no-bar flex max-w-full gap-4 overflow-x-auto">
+            {CCYS.map((c) => <button key={c} onClick={() => toggle(c)} aria-pressed={ccys.has(c)} className={clsx("py-1 font-medium", ccys.has(c) ? "text-accent" : "text-mute hover:text-dim")}>{c}</button>)}
+          </div>
+          <div className="sm:ml-auto"><Segmented value={impact} onChange={setImpact} size="xs" options={[{ value: "all", label: "Tout" }, { value: "medium", label: "Moyen et fort" }, { value: "high", label: "Fort" }]} /></div>
         </div>
-        {error ? <div className="p-4"><ErrorState error={error} /></div> : isLoading && !data ? <div className="space-y-2 p-4">{Array.from({ length: 12 }).map((_, i) => <Skeleton key={i} className="h-9" />)}</div> : (
-          <div className="max-h-[calc(100vh-230px)] overflow-y-auto">
-            {days.map(([day, evs]) => (
-              <div key={day}>
-                <div className="sticky top-0 z-10 border-b border-line bg-panel-2/95 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-accent backdrop-blur">{day}</div>
-                <table className="w-full text-[12px]">
-                  <tbody>
-                    {evs.map((e) => {
-                      const past = new Date(e.date).getTime() < Date.now();
-                      return (
-                        <tr key={e.id} className={clsx("border-b border-line/50", past && "opacity-50", e.id === nextId && "bg-accent/[0.08]")}>
-                          <td className="num w-16 px-4 py-2 text-dim">{new Date(e.date).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</td>
-                          <td className="w-16 px-1"><span className="font-semibold">{FLAGS[e.currency] || ""} {e.currency}</span></td>
-                          <td className="w-10 px-1"><span className={clsx("block h-4 w-1.5 rounded-sm", IMPACT[e.impact].cls)} title={IMPACT[e.impact].label} /></td>
-                          <td className="px-2 font-medium">{e.title}{e.id === nextId && <Badge tone="gold" className="ml-2">Prochain</Badge>}</td>
-                          <td className="num w-20 px-2 text-right">{e.actual || ""}</td>
-                          <td className="num w-20 px-2 text-right text-dim">{e.forecast || "—"}</td>
-                          <td className="num w-20 px-2 text-right text-mute">{e.previous || "—"}</td>
-                          <td className="num w-32 px-4 text-right text-[11px] text-gold">{past ? "" : countdown(e.date)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ))}
-            {!days.length && <p className="p-6 text-center text-xs text-mute">Aucun événement pour ces filtres.</p>}
+        {error ? <div className="p-5"><ErrorState error={error} /></div> : isLoading && !data ? <div className="space-y-2 p-5">{Array.from({ length: 12 }).map((_, i) => <Skeleton key={i} className="h-9" />)}</div> : (
+          <div className="overflow-x-auto">
+            <table className="data">
+              {days.map(([day, evs], di) => (
+                <tbody key={day}>
+                  <tr className="border-b border-line-2">
+                    <th colSpan={4} className={clsx("!text-[16px] !font-semibold !text-fg text-left first-letter:uppercase", di && "!pt-7")}>{day}</th>
+                    <th className="hidden text-right align-bottom sm:table-cell">Publié</th><th className="text-right align-bottom">Prévu</th><th className="text-right align-bottom">Précédent</th><th className="hidden sm:table-cell" />
+                  </tr>
+                  {evs.map((e) => {
+                    const past = new Date(e.date).getTime() < Date.now();
+                    return (
+                      <tr key={e.id} className={clsx(past && "text-mute", e.id === nextId && "bg-electric/40")}>
+                        <td className="w-14 sm:w-20">{new Date(e.date).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</td>
+                        <td className="w-10 sm:w-14">{e.currency}</td>
+                        <td className="w-8 sm:w-14"><Impact i={e.impact} /></td>
+                        <td className={clsx(!past && e.impact === "High" && "font-semibold")}>{e.title}</td>
+                        <td className="hidden w-24 text-right font-semibold sm:table-cell">{e.actual || ""}</td>
+                        <td className="w-14 text-right sm:w-24">{e.forecast}</td>
+                        <td className="w-14 text-right text-mute sm:w-24">{e.previous}</td>
+                        <td className="hidden w-36 whitespace-nowrap text-right text-[13px] text-gold sm:table-cell">{past ? "" : countdown(e.date)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              ))}
+            </table>
+            {!days.length && <p className="p-5 text-dim">Aucun événement pour ces filtres.</p>}
           </div>
         )}
-        <div className="flex justify-end gap-6 border-t border-line px-4 py-2 text-[10px] uppercase tracking-wider text-mute"><span>Publié</span><span>Prévision</span><span>Précédent</span></div>
-      </Panel>
-      <div className="space-y-4">
-        <Panel title="Prochain événement">
+      </section>
+      <aside className="px-5 py-5">
+        <div className="xl:sticky xl:top-28">
           {next ? (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2"><span className="text-2xl">{FLAGS[next.currency]}</span><Badge tone={IMPACT[next.impact].tone}>Impact {IMPACT[next.impact].label.toLowerCase()}</Badge></div>
-              <p className="text-base font-semibold">{next.title}</p>
-              <p className="num text-3xl font-bold text-gold">{countdown(next.date).replace("dans ", "")}</p>
-              <p className="text-[11px] text-mute">{new Date(next.date).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}</p>
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <div className="rounded-lg bg-panel-2 p-2"><p className="text-[10px] text-mute">Prévision</p><p className="num font-bold">{next.forecast || "—"}</p></div>
-                <div className="rounded-lg bg-panel-2 p-2"><p className="text-[10px] text-mute">Précédent</p><p className="num font-bold text-dim">{next.previous || "—"}</p></div>
+            <>
+              <p className="text-[13px] text-mute">Prochaine publication</p>
+              <p className="num mt-1 text-[32px] font-semibold leading-none text-gold">{countdown(next.date).replace("dans ", "")}</p>
+              <p className="mt-3 text-[16px] font-semibold leading-snug">{next.title}</p>
+              <p className="text-[13px] text-mute">{next.currency}, {new Date(next.date).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}</p>
+              <div className="mt-3 flex gap-8"><Fact label="Prévu">{next.forecast || "n.d."}</Fact><Fact label="Précédent" className="text-dim">{next.previous || "n.d."}</Fact></div>
+            </>
+          ) : null}
+          {load.length > 0 && (
+            <div className="mt-8">
+              <p className="font-semibold">Publications à fort impact</p>
+              <div className="mt-2 space-y-1.5">
+                {load.map(([c, n]) => <div key={c} className="num flex items-center gap-3"><Ccy code={c} /><Bar value={n} max={load[0][1]} tone="neutral" /><span className="w-5 text-right">{n}</span></div>)}
               </div>
             </div>
-          ) : <p className="text-xs text-mute">—</p>}
-        </Panel>
-        <Panel title="Charge de la semaine" subtitle="Événements à fort impact par devise">
-          <div className="space-y-1.5">
-            {CCYS.map((c) => { const n = (data || []).filter((e) => e.currency === c && e.impact === "High").length; const max = Math.max(1, ...CCYS.map((x) => (data || []).filter((e) => e.currency === x && e.impact === "High").length)); return (
-              <div key={c} className="flex items-center gap-2 text-[11.5px]"><span className="w-14">{FLAGS[c]} {c}</span><div className="h-1.5 flex-1 rounded-full bg-panel-3"><div className="h-full rounded-full bg-down/80" style={{ width: `${(n / max) * 100}%` }} /></div><span className="num w-5 text-right text-mute">{n}</span></div>); })}
-          </div>
-        </Panel>
-      </div>
+          )}
+          <p className="mt-6 text-[13px] text-mute">{mounted ? `Heures de ${Intl.DateTimeFormat().resolvedOptions().timeZone.split("/").pop()?.replace("_", " ")}. ` : ""}Semaine en cours et suivante.</p>
+        </div>
+      </aside>
     </div>
   );
 }

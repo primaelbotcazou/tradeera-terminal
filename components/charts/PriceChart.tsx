@@ -1,20 +1,18 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import clsx from "clsx";
 import {
-  createChart, createSeriesMarkers, CandlestickSeries, HistogramSeries, LineSeries, CrosshairMode, ColorType,
-  type IChartApi, type ISeriesApi, type UTCTimestamp, type SeriesMarker, type Time, type ISeriesMarkersPluginApi,
+  createChart, CandlestickSeries, HistogramSeries, LineSeries, CrosshairMode, ColorType,
+  type IChartApi, type ISeriesApi, type UTCTimestamp, type Time,
 } from "lightweight-charts";
+import type { ChartEvent } from "@/lib/chartEvents";
+import { T, alpha } from "@/lib/theme";
+import EventCard from "./EventCard";
 
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume?: number }
-export interface ChartMarker {
-  time: number; position: "aboveBar" | "belowBar" | "inBar"; color: string; shape: "circle" | "square" | "arrowUp" | "arrowDown"; text?: string; id?: string; size?: number;
-  /** Style « pastille » (rendu HTML au-dessus de la bougie) : libellé court, info-bulle et état sélectionné */
-  badge?: { label: string; title?: string; active?: boolean; weight?: number };
-}
 
-const C = { up: "#1fcf8a", down: "#f2475e", grid: "rgba(120,161,245,.06)", text: "#6b778a", line: "#1a2230" };
-
-type BadgePos = { id: string; x: number; y: number; top: number; m: ChartMarker; count: number };
+/** Événements proches à l'écran, réunis sous un seul repère */
+interface Cluster { id: string; x: number; items: ChartEvent[]; xs: Record<string, number>; upcoming: boolean }
 
 // L'axe du temps de lightweight-charts est en UTC : en intraday, on décale chaque bougie de l'écart
 // du fuseau du navigateur pour afficher l'heure locale (heure de Paris), comme TradingView.
@@ -26,17 +24,25 @@ const fmtTime = (t: number, intraday: boolean) => {
     : d.toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 };
 
+const NO_EVENTS: ChartEvent[] = [];
+const KIND_RANK = { eco: 2, trump: 1, news: 0 } as const;
+const rank = (e: ChartEvent) => e.impact * 10 + KIND_RANK[e.kind];
+
 export default function PriceChart({
-  candles, markers = [], height = 420, digits = 2, live, showVolume = true, intraday = false, onMarkerClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false, onBar,
+  candles, events = NO_EVENTS, selectedId, focusId, assetName, height = 420, digits = 2, live, showVolume = true, intraday = false, onEventClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false, onBar,
 }: {
   candles: Candle[];
-  markers?: ChartMarker[];
+  /** Publications, actualités et posts à poser sous les bougies ; le détail s'ouvre au survol */
+  events?: ChartEvent[];
+  selectedId?: string | null; // repère mis en avant
+  focusId?: string | null; // repère dont on ouvre le détail depuis l'extérieur (survol d'une liste)
+  assetName?: string;
   height?: number;
   digits?: number;
   live?: { price: number; time: number } | null;
   showVolume?: boolean;
   intraday?: boolean;
-  onMarkerClick?: (id: string) => void;
+  onEventClick?: (e: ChartEvent) => void;
   line?: boolean;
   overlay?: { time: number; value: number }[]; // ex : moyenne mobile
   overlays?: { id: string; color: string; data: { time: number; value: number }[] }[]; // plusieurs moyennes mobiles
@@ -55,18 +61,21 @@ export default function PriceChart({
   hoverCb.current = onCrosshair;
   const barCb = useRef(onBar);
   barCb.current = onBar;
-  const mk = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const lastBar = useRef<Candle | null>(null);
-  const clickCb = useRef(onMarkerClick);
-  clickCb.current = onMarkerClick;
   const shown = useRef<Candle[]>([]);
   // Heure affichée (décalée) → heure réelle de la bougie, pour la légende OHLC au survol
   const realOf = useRef(new Map<number, number>());
   const tx = useCallback((t: number) => (intraday ? toLocal(t) : t), [intraday]);
   const fitted = useRef(false);
-  const markersRef = useRef(markers);
-  markersRef.current = markers;
-  const [badges, setBadges] = useState<BadgePos[]>([]);
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
+  const step = barSeconds ?? 86400;
+  const [clusters, setClusters] = useState<Cluster[]>([]);
+  const [frame, setFrame] = useState({ width: 0, axisW: 60, axisH: 26 });
+  // Repère visé par la souris : sur le repère lui-même, ou sur les bougies au-dessus
+  const [hotMark, setHotMark] = useState<string | null>(null);
+  const [hotX, setHotX] = useState<number | null>(null);
+  const [pinned, setPinned] = useState<string | null>(null);
   // Échelle de prix libre (l'utilisateur a déplacé le graphique) : bouton « Recentrer » affiché
   const [free, setFree] = useState(false);
   const pressed = useRef<{ x: number; y: number } | null>(null);
@@ -75,7 +84,7 @@ export default function PriceChart({
   // vertical marqué la libère
   const onDrag = (e: React.PointerEvent) => {
     if (!pressed.current) return;
-    requestAnimationFrame(layoutBadges);
+    requestAnimationFrame(layoutEvents);
     const dx = Math.abs(e.clientX - pressed.current.x), dy = Math.abs(e.clientY - pressed.current.y);
     if (!free && dy > 14 && dy > dx * 1.2) {
       chart.current?.priceScale("right").applyOptions({ autoScale: false });
@@ -86,77 +95,78 @@ export default function PriceChart({
     chart.current?.priceScale("right").applyOptions({ autoScale: true });
     chart.current?.timeScale().scrollToRealTime();
     setFree(false);
-    requestAnimationFrame(() => layoutBadges());
+    requestAnimationFrame(() => layoutEvents());
   };
 
-  // Position des pastilles à l'écran (recalculée au zoom, au défilement et au redimensionnement)
-  const layoutBadges = useCallback(() => {
-    const c = chart.current, s = main.current, bars = shown.current;
-    const list = markersRef.current.filter((m) => m.badge);
-    if (!c || !s || !bars.length || !list.length) { setBadges((b) => (b.length ? [] : b)); return; }
-    const times = bars.map((b) => b.time);
-    const snapIdx = (t: number) => { let lo = 0, hi = times.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (times[m] <= t) lo = m; else hi = m - 1; } return lo; };
-    // Regroupement : les éléments qui tombent à moins de 36 px l'un de l'autre forment une seule pastille
-    // (chiffre = nombre d'éléments, couleur et clic = le plus important, info-bulle = la liste)
-    const groups: { x: number; y: number; items: ChartMarker[] }[] = [];
-    for (const m of [...list].sort((a, b) => a.time - b.time)) {
-      if (m.time < times[0] || m.time > times[times.length - 1] + 86400 * 3) continue;
-      const bar = bars[snapIdx(m.time)];
-      const x = c.timeScale().timeToCoordinate(tx(bar.time) as UTCTimestamp);
-      const y = s.priceToCoordinate(bar.high);
-      if (x == null || y == null) continue;
-      const g = groups.find((o) => Math.abs(o.x - x) < 36);
-      if (g) { g.items.push(m); g.y = Math.min(g.y, y); } else groups.push({ x, y, items: [m] });
+  // Position des repères à l'écran (recalculée au zoom, au défilement et au redimensionnement)
+  const layoutEvents = useCallback(() => {
+    const c = chart.current, bars = shown.current;
+    if (!c || !bars.length || !el.current) return;
+    const ts = c.timeScale();
+    const width = el.current.clientWidth, axisW = c.priceScale("right").width(), axisH = ts.height();
+    setFrame((f) => (f.width === width && f.axisW === axisW && f.axisH === axisH ? f : { width, axisW, axisH }));
+    const first = bars[0].time, last = bars[bars.length - 1].time;
+    const snap = (t: number) => { let lo = 0, hi = bars.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (bars[m].time <= t) lo = m; else hi = m - 1; } return bars[lo].time; };
+    const out: Cluster[] = [];
+    for (const e of [...eventsRef.current].sort((a, b) => a.time - b.time)) {
+      if (e.time < first) continue;
+      let x: number | null;
+      const ahead = e.time >= last + step;
+      if (!ahead) x = ts.timeToCoordinate(tx(snap(e.time)) as UTCTimestamp);
+      else {
+        // À venir : dans l'espace libre à droite de la dernière bougie
+        const lastX = ts.timeToCoordinate(tx(last) as UTCTimestamp);
+        const spacing = ts.options().barSpacing;
+        x = lastX == null ? null : lastX + ((e.time - last) / step) * spacing;
+      }
+      if (x == null || x < 14 || x > width - axisW - 8) continue;
+      const g = out[out.length - 1];
+      if (g && x - g.x < 16 + 8 * g.items[0].tag.length) { g.items.push(e); g.xs[e.id] = x; g.upcoming &&= e.time * 1000 > Date.now(); }
+      else out.push({ id: e.id, x, items: [e], xs: { [e.id]: x }, upcoming: e.time * 1000 > Date.now() });
     }
-    setBadges(groups.map((g) => {
-      const top = [...g.items].sort((a, b) => Number(!!b.badge?.active) - Number(!!a.badge?.active) || (b.badge?.weight ?? 0) - (a.badge?.weight ?? 0))[0];
-      const title = g.items.length > 1 ? g.items.map((i) => i.badge?.title).filter(Boolean).slice(0, 8).join("\n") + (g.items.length > 8 ? `\n… et ${g.items.length - 8} autres` : "") : top.badge?.title;
-      const m: ChartMarker = { ...top, badge: { ...top.badge!, title, active: g.items.some((i) => i.badge?.active) } };
-      return { id: top.id || String(top.time), x: g.x, y: g.y, top: Math.max(4, g.y - 34), m, count: g.items.length };
-    }));
-  }, [tx]);
+    for (const g of out) { g.items.sort((a, b) => rank(b) - rank(a) || b.time - a.time); g.id = g.items[0].id; }
+    setClusters(out);
+  }, [tx, step]);
 
   // Création du graphique
   useEffect(() => {
     if (!el.current) return;
     const c = createChart(el.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: C.text, fontFamily: "JetBrains Mono Variable, monospace", fontSize: 10, attributionLogo: false },
-      grid: { vertLines: { visible: false }, horzLines: { color: C.grid } },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: T.mute, fontFamily: T.font, fontSize: 12, attributionLogo: false },
+      grid: { vertLines: { visible: false }, horzLines: { color: alpha(T.line, 0.7) } },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "rgba(120,161,245,.35)", width: 1, style: 3, labelBackgroundColor: "#1b2350" },
-        horzLine: { color: "rgba(120,161,245,.35)", width: 1, style: 3, labelBackgroundColor: "#1b2350" },
+        vertLine: { color: T.line2, width: 1, style: 0, labelBackgroundColor: T.line2 },
+        horzLine: { color: T.line2, width: 1, style: 0, labelBackgroundColor: T.line2 },
       },
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: showVolume ? 0.2 : 0.06 } },
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: showVolume ? 0.24 : 0.1 } },
       timeScale: { borderVisible: false, timeVisible: intraday, secondsVisible: false, rightOffset: 10, barSpacing: 8, minBarSpacing: 0.5, shiftVisibleRangeOnNewBar: true },
       kineticScroll: { mouse: true, touch: true },
       // Déplacement libre : glisser dans le graphique (horizontal et vertical), molette pour zoomer,
       // glisser sur l'échelle de prix pour étirer, double-clic sur une échelle pour la réinitialiser
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
       handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: { time: true, price: true } },
-      localization: { locale: "fr-FR", timeFormatter: (t: Time) => fmtTime(t as number, intraday), priceFormatter: (p: number) => p.toFixed(digits) },
+      localization: { locale: "fr-FR", timeFormatter: (t: Time) => fmtTime(t as number, intraday), priceFormatter: (p: number) => p.toLocaleString("fr-FR", { minimumFractionDigits: digits, maximumFractionDigits: digits }) },
     });
     chart.current = c;
     main.current = line
-      ? c.addSeries(LineSeries, { color: "#e8b64c", lineWidth: 2, priceLineColor: "#e8b64c" })
+      ? c.addSeries(LineSeries, { color: T.accent, lineWidth: 2, priceLineColor: T.accent })
       : c.addSeries(CandlestickSeries, {
-          // Corps pleins et francs, mèches plus discrètes : rendu type terminal pro
-          upColor: C.up, downColor: C.down, borderUpColor: C.up, borderDownColor: C.down,
-          wickUpColor: "rgba(31,207,138,.75)", wickDownColor: "rgba(242,71,94,.75)",
+          upColor: T.up, downColor: T.down, borderVisible: false, wickUpColor: T.up, wickDownColor: T.down,
           priceLineStyle: 2, priceLineWidth: 1,
           priceFormat: { type: "price", precision: digits, minMove: 1 / 10 ** digits },
         });
     if (showVolume) {
       vol.current = c.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
-      c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+      c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0.07 } });
     }
-    ma.current = c.addSeries(LineSeries, { color: "rgba(76,141,255,.8)", lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
-    mk.current = createSeriesMarkers(main.current as ISeriesApi<"Candlestick">, []);
-    c.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(layoutBadges));
-    const ro = new ResizeObserver(() => requestAnimationFrame(layoutBadges));
+    ma.current = c.addSeries(LineSeries, { color: T.accent, lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+    c.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(layoutEvents));
+    const ro = new ResizeObserver(() => requestAnimationFrame(layoutEvents));
     ro.observe(el.current);
     c.subscribeCrosshairMove((p) => {
+      setHotX(p.point ? p.point.x : null);
       if (!hoverCb.current) return;
       const d = p.time != null && main.current ? p.seriesData.get(main.current) as { open?: number; high?: number; low?: number; close?: number; value?: number } | undefined : undefined;
       if (!d) return hoverCb.current(null);
@@ -164,13 +174,10 @@ export default function PriceChart({
       hoverCb.current({ time: realOf.current.get(p.time as number) ?? (p.time as number), open: d.open ?? close, high: d.high ?? close, low: d.low ?? close, close });
     });
     extra.current = new Map();
-    c.subscribeClick((p) => {
-      const id = p.hoveredObjectId;
-      if (id && clickCb.current) clickCb.current(String(id));
-    });
+    c.subscribeClick(() => setPinned(null));
     fitted.current = false;
     return () => { ro.disconnect(); c.remove(); chart.current = null; };
-  }, [digits, intraday, line, showVolume, layoutBadges]);
+  }, [digits, intraday, line, showVolume, layoutEvents]);
 
   // Données
   useEffect(() => {
@@ -197,10 +204,10 @@ export default function PriceChart({
     }
     realOf.current = map;
     const hasVol = data.some((d) => (d.volume || 0) > 0);
-    chart.current?.priceScale("right").applyOptions({ scaleMargins: { top: 0.14, bottom: showVolume && hasVol ? 0.2 : 0.06 } });
+    chart.current?.priceScale("right").applyOptions({ scaleMargins: { top: 0.14, bottom: showVolume && hasVol ? 0.24 : 0.1 } });
     if (line) (main.current as ISeriesApi<"Line">).setData(data.map((d) => ({ time: d.time, value: d.close })));
     else (main.current as ISeriesApi<"Candlestick">).setData(data);
-    vol.current?.setData(data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? "rgba(31,207,138,.28)" : "rgba(242,71,94,.28)" })));
+    vol.current?.setData(data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? alpha(T.up, 0.32) : alpha(T.down, 0.32) })));
     lastBar.current = { ...real[real.length - 1] };
     // Après un rechargement des bougies, on réapplique la dernière cotation temps réel si elle est plus récente
     if (liveRef.current) applyLive(liveRef.current);
@@ -210,9 +217,10 @@ export default function PriceChart({
       fitted.current = true;
       const ts = chart.current?.timeScale();
       if (data.length < 90) ts?.fitContent();
-      else ts?.setVisibleLogicalRange({ from: data.length - 150, to: data.length + 10 });
+      // Sur téléphone, moins de bougies pour qu'elles restent lisibles
+      else ts?.setVisibleLogicalRange({ from: data.length - ((el.current?.clientWidth ?? 999) < 520 ? 70 : 150), to: data.length + ((el.current?.clientWidth ?? 999) < 520 ? 5 : 10) });
     }
-    layoutBadges();
+    layoutEvents();
   }, [candles, line, intraday, showVolume, tx]);
 
   useEffect(() => {
@@ -235,23 +243,7 @@ export default function PriceChart({
     }
   }, [overlays, digits, intraday, line, showVolume, tx]);
 
-  useEffect(() => {
-    if (!mk.current) return;
-    // Les marqueurs doivent tomber sur une bougie existante : on les recale sur la bougie qui contient l'instant
-    const sorted = shown.current.map((c) => c.time);
-    const snap = (t: number) => {
-      let lo = 0, hi = sorted.length - 1;
-      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (sorted[m] <= t) lo = m; else hi = m - 1; }
-      return sorted[lo];
-    };
-    const ms = markers
-      .filter((m) => !m.badge)
-      .filter((m) => sorted.length && m.time >= sorted[0] && m.time <= sorted[sorted.length - 1] + 86400 * 3)
-      .map((m) => ({ ...m, time: tx(snap(m.time)) as UTCTimestamp }))
-      .sort((a, b) => a.time - b.time) as SeriesMarker<Time>[];
-    mk.current.setMarkers(ms);
-    layoutBadges();
-  }, [markers, candles, tx]);
+  useEffect(() => { layoutEvents(); }, [events, candles, layoutEvents]);
 
   // Mise à jour temps réel : la bougie en cours bouge à chaque cotation, et une nouvelle bougie
   // s'ouvre quand la période est écoulée (unités intraday jusqu'à 4 h)
@@ -304,7 +296,7 @@ export default function PriceChart({
         lastKey = key;
         node.style.transform = `translateY(${Math.round(y) + 9}px)`;
         node.style.width = `${w}px`;
-        node.style.background = b.close >= b.open ? "#0f5c42" : "#7a2433";
+        node.style.background = b.close >= b.open ? alpha(T.up, 0.45) : alpha(T.down, 0.45);
         node.style.color = "#fff";
       }
       if (node.style.opacity !== "1") node.style.opacity = "1";
@@ -313,44 +305,72 @@ export default function PriceChart({
     return () => cancelAnimationFrame(raf);
   }, [countdown, barSeconds, height, line]);
 
+  const spacing = chart.current?.timeScale().options().barSpacing ?? 8;
+  // Un repère peut réunir des événements de bougies voisines : on vise la bougie la plus proche de la souris
+  const reach = (k: Cluster) => Math.min(...Object.values(k.xs).map((x) => Math.abs(x - (hotX ?? 0))));
+  const under = hotX == null ? null : clusters.reduce<Cluster | null>((best, k) => {
+    return reach(k) <= Math.max(9, spacing / 2 + 1) && (!best || reach(k) < reach(best)) ? k : best;
+  }, null);
+  const has = (id?: string | null) => (id ? clusters.find((k) => k.items.some((i) => i.id === id)) ?? null : null);
+  const open = has(hotMark) ?? under ?? has(focusId) ?? has(pinned);
+  const marked = has(selectedId);
+  const plotW = frame.width - frame.axisW;
+  const cardW = Math.min(330, plotW - 16);
+  const items = !open ? []
+    : open === under && !hotMark ? [...open.items].sort((a, b) => Math.abs(open.xs[a.id] - hotX!) - Math.abs(open.xs[b.id] - hotX!))
+      : focusId && !hotMark && open.items.some((i) => i.id === focusId) ? [...open.items].sort((a, b) => Number(b.id === focusId) - Number(a.id === focusId)) : open.items;
+  const openX = open ? open.xs[items[0].id] : 0;
+  // La fiche se place du côté où il n'y a pas de bougies : en haut si le prix est dans la moitié basse
+  const bar = items.length ? [...shown.current].reverse().find((c) => c.time <= items[0].time) : undefined;
+  const barY = bar ? main.current?.priceToCoordinate((bar.high + bar.low) / 2) : null;
+  const onTop = barY != null && barY > (height - frame.axisH) * 0.5;
+
   return (
-    <div className="relative w-full" style={{ height }}>
-      <div ref={el} className="absolute inset-0 cursor-grab active:cursor-grabbing"
+    <div className="relative w-full" style={{ height }} onMouseLeave={() => { setHotX(null); setHotMark(null); }}>
+      <div ref={el} className="absolute inset-0 cursor-crosshair"
         onPointerDown={(e) => { pressed.current = { x: e.clientX, y: e.clientY }; }}
         onPointerUp={() => { pressed.current = null; }}
         onPointerLeave={() => { pressed.current = null; }}
         onPointerMove={onDrag}
-        onWheel={() => requestAnimationFrame(layoutBadges)}
+        onWheel={() => requestAnimationFrame(layoutEvents)}
         onDoubleClick={recenter} />
-      {countdown && <div ref={cdEl} className="num pointer-events-none absolute right-0 top-0 z-10 h-[15px] text-center text-[10px] font-semibold leading-[15px] opacity-0" title="Temps restant avant la clôture de la bougie" />}
+      {countdown && <div ref={cdEl} className="num pointer-events-none absolute right-0 top-0 z-10 h-[17px] text-center text-[12px] font-medium leading-[17px] opacity-0" title="Temps restant avant la clôture de la bougie" />}
       {free && (
-        <button onClick={recenter}
-          className="absolute bottom-9 right-[72px] z-10 flex items-center gap-1.5 rounded-lg border border-electric-2/60 bg-[#0a0d2e]/90 px-2.5 py-1 text-[11px] font-semibold text-accent shadow-[0_0_16px_-4px_rgba(52,50,199,.9)] backdrop-blur transition hover:text-white">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4" /></svg>
+        <button onClick={recenter} style={{ right: frame.axisW + 10, bottom: frame.axisH + 34 }}
+          className="absolute z-10 rounded-md bg-panel-3 px-3 py-1.5 text-[13px] font-medium text-fg hover:bg-line-2">
           Recentrer
         </button>
       )}
-      {/* Pastilles HTML : tige pointillée jusqu'au plus haut de la bougie + pastille cliquable */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {badges.map((b) => {
-          const active = b.m.badge?.active;
+
+      {/* Repères d'événements, posés sur l'axe du temps */}
+      <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden">
+        {clusters.map((k) => {
+          const on = k === open || k === marked, e = k.items[0];
           return (
-            <div key={b.id} className="absolute" style={{ left: b.x, top: b.top, transform: "translateX(-50%)" }}>
-              <div className="absolute left-1/2 top-full w-px -translate-x-1/2" style={{ height: Math.max(0, b.y - b.top - (active ? 24 : 19) - 3), background: `linear-gradient(${b.m.color}, transparent)`, opacity: active ? 0.9 : 0.5 }} />
-              <button
-                title={b.m.badge?.title}
-                onClick={() => b.m.id && clickCb.current?.(b.m.id)}
-                className="pointer-events-auto grid place-items-center rounded-full font-display leading-none text-white transition-transform hover:scale-110"
-                style={{
-                  width: active ? 24 : 19, height: active ? 24 : 19, fontSize: active ? 13 : 11,
-                  background: `radial-gradient(circle at 35% 30%, ${b.m.color}, ${b.m.color}cc 60%, ${b.m.color}88)`,
-                  boxShadow: `0 0 0 2px #05071c, 0 0 ${active ? 18 : 10}px ${b.m.color}${active ? "" : "99"}`,
-                }}
-              >{b.count > 1 ? b.count : b.m.badge?.label}</button>
+            <div key={k.id}>
+              {(on || (k.upcoming && e.impact === 3)) && (
+                <span className={clsx("absolute top-0 w-px", on ? "bg-accent" : "border-l border-dashed border-line-2")} style={{ left: k === open ? openX : k.x, bottom: frame.axisH + 24 }} />
+              )}
+              <button aria-label={`${e.title}${k.items.length > 1 ? ` et ${k.items.length - 1} autres` : ""}`}
+                onMouseEnter={() => setHotMark(k.id)} onMouseLeave={() => setHotMark(null)} onFocus={() => setHotMark(k.id)} onBlur={() => setHotMark(null)}
+                onClick={() => { setPinned((p) => (p === k.id ? null : k.id)); onEventClick?.(e); }}
+                className={clsx("pointer-events-auto absolute flex h-5 -translate-x-1/2 items-center rounded-xs px-1 text-[11px] font-semibold leading-none",
+                  on ? "z-10 bg-fg text-bg"
+                    : e.kind === "trump" ? "bg-gold text-bg"
+                      : e.kind === "news" ? "bg-panel-3 text-dim"
+                        : e.impact === 3 ? "bg-electric-2 text-white" : "bg-panel-2 text-accent ring-1 ring-inset ring-electric-2")}
+                style={{ left: k.x, bottom: frame.axisH + 3 }}>
+                {e.tag}{k.items.length > 1 && <span className="ml-1 font-normal opacity-75">{k.items.length}</span>}
+              </button>
             </div>
           );
         })}
       </div>
+
+      {open && plotW > 0 && (
+        <EventCard items={items} candles={shown.current} barSeconds={step} assetName={assetName} interactive={has(pinned) === open}
+          style={{ width: cardW, ...(onTop ? { top: 34 } : { bottom: frame.axisH + 32 }), left: Math.max(8, openX + 14 + cardW < plotW ? openX + 14 : openX - 14 - cardW < 8 ? Math.min(8, plotW - cardW - 8) : openX - 14 - cardW) }} />
+      )}
     </div>
   );
 }

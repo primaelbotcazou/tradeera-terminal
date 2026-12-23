@@ -1,9 +1,10 @@
 "use client";
 import { useMemo, useState } from "react";
 import clsx from "clsx";
+import { T, alpha } from "@/lib/theme";
 import { useApi } from "@/lib/useApi";
-import { Panel, Segmented, Skeleton, ErrorState, Badge } from "@/components/ui";
-import EChart, { AXIS, TOOLTIP } from "@/components/charts/EChart";
+import { Panel, Segmented, Skeleton, ErrorState } from "@/components/ui";
+import EChart, { AXIS, LEGEND, TOOLTIP } from "@/components/charts/EChart";
 import AssetPicker from "@/components/widgets/AssetPicker";
 import { useMounted } from "@/lib/useMounted";
 import { MONTHS, fmtPct, fmtNum, tone, heatColor } from "@/lib/format";
@@ -30,15 +31,14 @@ export default function SeasonalityPage() {
     const days = data.path.map((p) => p.day);
     return {
       tooltip: { ...TOOLTIP, valueFormatter: (v: number) => (v == null ? "—" : fmtPct(v)) },
-      legend: { top: 0, textStyle: { color: "#8a96a8", fontSize: 11 }, icon: "rect", itemWidth: 14, itemHeight: 3 },
+      legend: LEGEND,
       grid: { left: 50, right: 20, top: 34, bottom: 30 },
       xAxis: { type: "category", data: days.map(dayLabel), ...AXIS, axisLabel: { ...AXIS.axisLabel, interval: 30 } },
       yAxis: { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => `${v}%` } },
       series: [
-        { name: `Moyenne ${data.years.length} ans`, type: "line", data: data.path.map((p) => +p.avg.toFixed(3)), showSymbol: false, smooth: 0.3, lineStyle: { width: 2.2, color: "#e8b64c" },
-          areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(232,182,76,.2)" }, { offset: 1, color: "rgba(232,182,76,0)" }] } },
-          markLine: { silent: true, symbol: "none", lineStyle: { color: "#4c8dff", type: "dashed" }, label: { color: "#4c8dff", formatter: "Aujourd'hui", fontSize: 10 }, data: [{ xAxis: dayLabel(today) }] } },
-        { name: `${new Date().getFullYear()}`, type: "line", data: days.map((d) => (cur.has(d) ? +cur.get(d)!.toFixed(3) : null)), showSymbol: false, connectNulls: true, lineStyle: { width: 1.6, color: "#4c8dff" } },
+        { name: `Moyenne ${data.years.length} ans`, type: "line", data: data.path.map((p) => +p.avg.toFixed(3)), showSymbol: false, lineStyle: { width: 2, color: T.gold }, itemStyle: { color: T.gold },
+          markLine: { silent: true, symbol: "none", lineStyle: { color: T.accent, type: "solid", width: 1 }, label: { color: T.accent, formatter: "Aujourd'hui", fontSize: 10 }, data: [{ xAxis: dayLabel(today) }] } },
+        { name: `${new Date().getFullYear()}`, type: "line", data: days.map((d) => (cur.has(d) ? +cur.get(d)!.toFixed(3) : null)), showSymbol: false, connectNulls: true, lineStyle: { width: 2, color: T.accent }, itemStyle: { color: T.accent } },
       ],
     };
   }, [data, today]);
@@ -46,7 +46,7 @@ export default function SeasonalityPage() {
   const monthOpt = useMemo(() => {
     if (!data) return {};
     return {
-      tooltip: { ...TOOLTIP, axisPointer: { type: "shadow" } },
+      tooltip: { ...TOOLTIP, axisPointer: { type: "" } },
       grid: { left: 50, right: 50, top: 20, bottom: 30 },
       xAxis: { type: "category", data: MONTHS, ...AXIS },
       yAxis: [
@@ -54,8 +54,8 @@ export default function SeasonalityPage() {
         { type: "value", min: 0, max: 100, ...AXIS, splitLine: { show: false }, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => `${v}%` } },
       ],
       series: [
-        { name: "Rendement moyen", type: "bar", data: data.monthly.map((x, i) => ({ value: +x.avg.toFixed(2), itemStyle: { color: x.avg >= 0 ? "#1fcf8a" : "#f2475e", opacity: i === m ? 1 : 0.7, borderRadius: x.avg >= 0 ? [4, 4, 0, 0] : [0, 0, 4, 4] } })), barWidth: "55%" },
-        { name: "% années positives", type: "line", yAxisIndex: 1, data: data.monthly.map((x) => +x.winRate.toFixed(0)), symbol: "circle", symbolSize: 6, lineStyle: { color: "#e8b64c", width: 1.5 }, itemStyle: { color: "#e8b64c" } },
+        { name: "Rendement moyen", type: "bar", data: data.monthly.map((x, i) => ({ value: +x.avg.toFixed(2), itemStyle: { color: x.avg >= 0 ? T.up : T.down, opacity: i === m ? 1 : 0.7 } })), barWidth: "55%" },
+        { name: "% années positives", type: "line", yAxisIndex: 1, data: data.monthly.map((x) => +x.winRate.toFixed(0)), symbol: "circle", symbolSize: 7, lineStyle: { width: 0 }, itemStyle: { color: T.gold } },
       ],
     };
   }, [data, m]);
@@ -63,40 +63,40 @@ export default function SeasonalityPage() {
   const cm = mounted ? data?.monthly[m] : undefined;
   const nm = mounted ? data?.monthly[(m + 1) % 12] : undefined;
 
+  const months = [{ i: m, t: "Ce mois-ci", x: cm }, { i: (m + 1) % 12, t: "Le mois prochain", x: nm }];
+
   return (
-    <div className="space-y-4 fade-in">
-      <div className="grid gap-4 md:grid-cols-3">
-        {[{ t: mounted ? `Mois en cours · ${MONTHS[m]}` : "Mois en cours", x: cm }, { t: mounted ? `Mois prochain · ${MONTHS[(m + 1) % 12]}` : "Mois prochain", x: nm }].map(({ t, x }) => (
-          <Panel key={t} title={t} subtitle={data ? `${data.name} · ${data.years.length} ans` : ""}>
+    <div className="desk">
+      <div className="desk lg:grid-cols-[auto_1fr_1fr]">
+        <section className="flex flex-col justify-between gap-2 px-5 py-4 lg:w-80">
+          <AssetPicker value={asset} onChange={setAsset} large />
+          <div className="-ml-2"><Segmented value={years} onChange={setYears} size="xs" options={[{ value: "5", label: "5 ans" }, { value: "10", label: "10 ans" }, { value: "15", label: "15 ans" }, { value: "20", label: "20 ans" }]} /></div>
+        </section>
+        {months.map(({ i, t, x }) => (
+          <section key={t} className="px-5 py-4">
             {x ? (
-              <div className="flex items-end justify-between">
-                <div><p className={clsx("num text-3xl font-bold", tone(x.avg))}>{fmtPct(x.avg)}</p><p className="text-[11px] text-mute">rendement moyen · médiane {fmtPct(x.median)}</p></div>
-                <div className="text-right"><Badge tone={x.winRate >= 60 ? "up" : x.winRate <= 40 ? "down" : "neutral"}>{fmtNum(x.winRate, 0)}% positifs</Badge><p className="num mt-1 text-[10.5px] text-mute">max {fmtPct(x.best, 1)} · min {fmtPct(x.worst, 1)}</p></div>
-              </div>
-            ) : <Skeleton className="h-14" />}
-          </Panel>
+              <>
+                <p className="text-[13px] text-mute">{t}, {MONTHS[i].toLowerCase()}</p>
+                <p className={clsx("num text-[28px] font-semibold leading-tight", tone(x.avg))}>{fmtPct(x.avg)}</p>
+                <p className="num text-[13px] text-dim">En hausse {fmtNum(x.winRate, 0)} % des années. Meilleure {fmtPct(x.best, 1)}, pire {fmtPct(x.worst, 1)}.</p>
+              </>
+            ) : <Skeleton className="h-16" />}
+          </section>
         ))}
-        <Panel title="Paramètres">
-          <div className="flex flex-wrap items-center gap-2"><AssetPicker value={asset} onChange={setAsset} />
-            <Segmented value={years} onChange={setYears} size="xs" options={[{ value: "5", label: "5 ans" }, { value: "10", label: "10 ans" }, { value: "15", label: "15 ans" }, { value: "20", label: "20 ans" }]} /></div>
-          <p className="mt-3 text-[11px] text-mute">Données journalières Yahoo Finance. L&apos;année en cours est exclue des moyennes.</p>
-        </Panel>
       </div>
-      {error ? <ErrorState error={error} /> : (
+      {error ? <div className="p-5"><ErrorState error={error} /></div> : (
         <>
-          <Panel title="Trajectoire saisonnière" subtitle="Performance cumulée moyenne depuis le 1er janvier, comparée à l'année en cours">
-            {isLoading && !data ? <Skeleton className="h-[360px]" /> : <EChart option={pathOpt} height={360} />}
+          <Panel title="L'année type, et celle en cours" subtitle="Variation cumulée depuis le 1er janvier">
+            {isLoading && !data ? <Skeleton className="h-[380px]" /> : <EChart option={pathOpt} height={380} />}
           </Panel>
-          <div className="grid gap-4 xl:grid-cols-[1.3fr_1fr]">
-            <Panel title="Rendements mensuels moyens" subtitle="Barres : rendement moyen · courbe : % d'années positives">
+          <div className="desk xl:grid-cols-[1.4fr_1fr]">
+            <Panel title="Mois par mois" subtitle="Barres : variation moyenne. Points : part des années en hausse.">
               {isLoading && !data ? <Skeleton className="h-[300px]" /> : <EChart option={monthOpt} height={300} />}
             </Panel>
-            <Panel title="Performance annuelle" subtitle="Du 1er janvier au 31 décembre">
-              <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-5">
+            <Panel title="Année par année">
+              <div className="num grid grid-cols-4 gap-px sm:grid-cols-5">
                 {[...(data?.yearly || [])].reverse().map((y) => (
-                  <div key={y.year} className="rounded-lg px-2 py-2 text-center" style={{ background: heatColor(y.ret, 25) }}>
-                    <p className="text-[10.5px] text-white/70">{y.year}</p><p className="num text-[12px] font-bold text-white">{fmtPct(y.ret, 1)}</p>
-                  </div>
+                  <div key={y.year} className="px-3 py-2.5" style={{ background: heatColor(y.ret, 25) }}><p className="text-[13px] opacity-80">{y.year}</p><p className="font-semibold">{fmtPct(y.ret, 1)}</p></div>
                 ))}
               </div>
             </Panel>

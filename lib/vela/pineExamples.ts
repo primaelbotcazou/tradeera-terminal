@@ -8,9 +8,9 @@ len = input.int(20, "Longueur")
 mult = input.float(2.0, "Multiplicateur")
 basis = ta.ema(close, len)
 dev = mult * ta.atr(len)
-plot(basis, "Base", color=color.new(#78a1f5, 0), linewidth=2)
-u = plot(basis + dev, "Haut", color=color.new(#1fcf8a, 30))
-l = plot(basis - dev, "Bas", color=color.new(#f2475e, 30))
+plot(basis, "Base", color=color.new(#8fb0f7, 0), linewidth=2)
+u = plot(basis + dev, "Haut", color=color.new(#3fb68b, 30))
+l = plot(basis - dev, "Bas", color=color.new(#e5635f, 30))
 fill(u, l, color=color.new(#4a48e0, 90))`,
   },
   {
@@ -19,9 +19,9 @@ fill(u, l, color=color.new(#4a48e0, 90))`,
 indicator("Olin · Momentum RSI lissé")
 r = ta.rsi(close, input.int(14, "RSI"))
 s = ta.ema(r, input.int(9, "Lissage"))
-plot(r, "RSI", color=#78a1f5)
-plot(s, "Signal", color=#e8b64c, linewidth=2)
-hline(70, "Surachat", color=#f2475e)
-hline(30, "Survente", color=#1fcf8a)`,
+plot(r, "RSI", color=#8fb0f7)
+plot(s, "Signal", color=#d8a33f, linewidth=2)
+hline(70, "Surachat", color=#e5635f)
+hline(30, "Survente", color=#3fb68b)`,
   },
 ];

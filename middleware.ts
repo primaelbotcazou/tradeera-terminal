@@ -22,6 +22,12 @@ export function middleware(req: NextRequest) {
   const edition = editionOf(req.cookies.get(ACCESS_COOKIE)?.value);
   const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
   const path = url.pathname.replace(base, "") || "/";
+  // La version client n'a pas de tableau de bord : elle s'ouvre directement sur le graphique
+  if (path === "/" && !isModuleOpen("/", edition)) {
+    const to = url.clone();
+    to.pathname = `${base}/chart`;
+    return NextResponse.redirect(to);
+  }
   const page = PAGES.find((p) => (p === "/" ? path === "/" : path === p || path.startsWith(p + "/")));
   if (page && !isModuleOpen(page, edition)) {
     const to = url.clone();

@@ -2,12 +2,13 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
-import { Panel, Segmented, Badge, Skeleton, ErrorState, Gauge, LiveDot } from "@/components/ui";
-import { type ChartMarker, type Candle } from "@/components/charts/PriceChart";
+import { Panel, Segmented, Badge, Skeleton, ErrorState, Bar, CenterBar } from "@/components/ui";
+import { type Candle } from "@/components/charts/PriceChart";
 import TradingChart, { FreshDot, TIMEFRAMES, type Timeframe } from "@/components/charts/TradingChart";
 import { BY_ID } from "@/lib/instruments";
 import { useEdition } from "@/lib/useEdition";
-import { TrumpCard, ScoreRing, type TrumpItem } from "@/components/widgets/Trump";
+import { trumpEvent } from "@/lib/chartEvents";
+import { TrumpCard, Score, type TrumpItem } from "@/components/widgets/Trump";
 import { fmtPct, tone, timeAgo } from "@/lib/format";
 import {
   enrichAgenda, dayRisk, groupDuplicates, marketRead, nyToday, fmtClock, untilLabel, EVENT_META,
@@ -25,18 +26,8 @@ const dayLabel = (d: string, today: string) => {
   return new Date(d + "T12:00:00Z").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 };
 
-function StatCard({ label, children, foot, accent }: { label: string; children: React.ReactNode; foot?: React.ReactNode; accent?: "up" | "down" | "gold" | "electric" }) {
-  return (
-    <section className={clsx("panel relative flex min-h-[118px] flex-col justify-between overflow-hidden px-4 py-3", accent && `halo halo-${accent}`)}>
-      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-mute">{label}</p>
-      <div className="mt-1 min-w-0 flex-1">{children}</div>
-      {foot && <div className="mt-1.5 text-[10.5px] text-mute">{foot}</div>}
-    </section>
-  );
-}
-
 export default function TrumpPage() {
-  const proto = useEdition() === "proto";
+  const full = useEdition() === "full";
   const { data, error, isLoading } = useApi<{ items: TrumpItem[]; errors: string[] }>("/api/trump", 60);
   const { data: agendaRaw, error: aErr } = useApi<AgendaRaw[]>("/api/agenda", 600);
   const [kind, setKind] = useState<"all" | "post" | "high">("all");
@@ -97,17 +88,8 @@ export default function TrumpPage() {
     return [...m].sort((a, b) => b[1] - a[1]).slice(0, 7);
   }, [all]);
 
-  // Pastilles du graphique : posts de Trump et actualités à fort impact seulement
-  const markers = useMemo<ChartMarker[]>(() => all.filter((i) => (i.kind === "post" ? i.score >= 25 : i.score >= 50) || i.id === sel?.id).map((i) => ({
-    id: i.id, time: Math.floor(new Date(i.date).getTime() / 1000), position: "aboveBar", shape: "circle",
-    color: i.score >= 50 ? "#f2475e" : "#e8b64c",
-    badge: {
-      label: i.kind === "post" ? "T" : "A",
-      title: `${new Date(i.date).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })} · ${i.title.slice(0, 120)}`,
-      active: sel?.id === i.id,
-      weight: i.score + (i.kind === "post" ? 5 : 0),
-    },
-  })), [all, sel]);
+  // Sur le graphique : posts et actualités à fort impact seulement
+  const events = useMemo(() => all.filter((i) => (i.kind === "post" ? i.score >= 25 : i.score >= 50) || i.id === sel?.id).map(trumpEvent), [all, sel]);
 
   const reaction = useMemo(() => {
     if (!sel || !candles.length) return null;
@@ -137,193 +119,146 @@ export default function TrumpPage() {
 
   const feedFresh = updated ? (Date.now() - updated < 3 * 60e3 ? { label: "En direct", tone: "up" as const } : { label: `Mis à jour ${timeAgo(new Date(updated).toISOString())}`, tone: "gold" as const }) : { label: "Connexion…", tone: "neutral" as const };
 
+  const riskTone = risk.level === "Élevé" ? "text-down" : risk.level === "Moyen" ? "text-gold" : "text-up";
+
   return (
-    <div className="space-y-4 fade-in">
-      {/* Bandeau d'état */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Dernier post Truth Social" accent={lastPost && lastPost.score >= 50 ? "down" : "electric"}
-          foot={lastPost ? <span className="flex items-center gap-2"><LiveDot label={timeAgo(lastPost.date)} tone={Date.now() - new Date(lastPost.date).getTime() < 3600e3 ? "up" : "gold"} /></span> : null}>
+    <div className="desk">
+      {/* Situation du moment */}
+      <div className="desk lg:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))]">
+        <section className="px-5 py-5">
           {lastPost ? (
-            <button onClick={() => pick(lastPost)} className="flex w-full items-start gap-3 text-left">
-              <ScoreRing score={lastPost.score} />
-              <p className="line-clamp-3 text-[12.5px] leading-snug text-fg">{lastPost.title}</p>
+            <button onClick={() => pick(lastPost)} className="block w-full text-left hover:text-accent">
+              <p className="text-[13px] text-mute">Dernier post, {timeAgo(lastPost.date)}, impact <Score score={lastPost.score} /></p>
+              <p className="mt-1 line-clamp-3 text-[19px] font-semibold leading-snug">{lastPost.title}</p>
             </button>
-          ) : <Skeleton className="h-12" />}
-        </StatCard>
-
-        <StatCard label="Prochaine apparition" accent="gold"
-          foot={nextEvent?.at ? <span className="num">{fmtClock(nextEvent.at, "Europe/Paris")} à Paris · {fmtClock(nextEvent.at, "America/New_York")} à New York</span> : "Selon l'agenda public de la Maison Blanche"}>
-          {!agendaRaw ? <Skeleton className="h-12" /> : nextEvent?.at ? (
-            <div>
-              <p className="font-display text-[24px] leading-none text-gold">{untilLabel(nextEvent.at)}</p>
-              <p className="mt-1 line-clamp-2 text-[12px] text-dim">
-                <Badge tone={EVENT_META[nextEvent.kind].tone} className="mr-1.5">{EVENT_META[nextEvent.kind].label}</Badge>
-                {nextEvent.filmed && <Badge tone="down" className="mr-1.5">● Filmé</Badge>}
-                {nextEvent.details.replace(/^TBD:\s*/, "")}
-              </p>
-            </div>
-          ) : <p className="text-[12.5px] text-dim">Aucune apparition horodatée à venir dans l&apos;agenda publié.</p>}
-        </StatCard>
-
-        <StatCard label="Où est le président" accent="electric"
-          foot={lastPlace?.at ? <span className="num">Dernier signalement {fmtClock(lastPlace.at, "Europe/Paris")} (Paris) · {dayLabel(lastPlace.date, today).toLowerCase()}</span> : null}>
-          {!agendaRaw ? <Skeleton className="h-12" /> : lastPlace ? (
-            <div className="flex items-start gap-3">
-              <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-electric/25 ring-1 ring-electric-2/50">
-                <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 text-accent" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z" /><circle cx="12" cy="10" r="2.5" /></svg>
-              </span>
-              <div className="min-w-0">
-                <p className="line-clamp-2 text-[14px] font-semibold leading-snug text-fg">{lastPlace.location}</p>
-                <p className="mt-0.5 line-clamp-1 text-[11px] text-mute">{lastPlace.details}</p>
-              </div>
-            </div>
-          ) : <p className="text-[12.5px] text-dim">Lieu non communiqué.</p>}
-        </StatCard>
-
-        <StatCard label="Risque titres du jour" accent={risk.level === "Élevé" ? "down" : risk.level === "Moyen" ? "gold" : "up"}
-          foot={<button onClick={() => setShowMethod((v) => !v)} className="text-accent hover:underline">{showMethod ? "Masquer la méthode" : "Voir la méthode de calcul"}</button>}>
-          <div className="flex items-center gap-3">
-            <div className="-my-2 shrink-0"><Gauge value={risk.score} min={0} max={100} size={112} /></div>
-            <div className="min-w-0">
-              <p className={clsx("font-display text-[24px] leading-none", risk.level === "Élevé" ? "text-down" : risk.level === "Moyen" ? "text-gold" : "text-up")}>{risk.level}</p>
-              {showMethod ? (
-                <ul className="mt-1 space-y-0.5 text-[10.5px] text-dim">
-                  {risk.parts.length ? risk.parts.map((p) => <li key={p.label} className="flex justify-between gap-2"><span className="truncate">{p.label}</span><span className="num text-fg">+{p.points}</span></li>) : <li>Aucun facteur aujourd&apos;hui.</li>}
-                </ul>
-              ) : <p className="mt-1 text-[11px] text-mute">Agenda filmé, signatures, diplomatie et titres à fort impact des 24 dernières heures.</p>}
-            </div>
-          </div>
-        </StatCard>
+          ) : <Skeleton className="h-20" />}
+        </section>
+        <section className="px-5 py-5">
+          <p className="text-[13px] text-mute">Prochaine apparition</p>
+          {!agendaRaw ? <Skeleton className="mt-2 h-14" /> : nextEvent?.at ? (
+            <>
+              <p className="num mt-1 text-[19px] font-semibold leading-snug">{untilLabel(nextEvent.at)}</p>
+              <p className="line-clamp-2 text-[13px] text-dim">{nextEvent.details.replace(/^TBD:\s*/, "")}</p>
+              <p className="num mt-0.5 text-[13px] text-mute">{fmtClock(nextEvent.at, "Europe/Paris")} à Paris, {fmtClock(nextEvent.at, "America/New_York")} à New York</p>
+            </>
+          ) : <p className="mt-1 text-dim">Rien d&apos;horodaté dans l&apos;agenda publié.</p>}
+        </section>
+        <section className="px-5 py-5">
+          <p className="text-[13px] text-mute">Où il se trouve</p>
+          {!agendaRaw ? <Skeleton className="mt-2 h-14" /> : lastPlace?.at ? (
+            <>
+              <p className="mt-1 line-clamp-2 text-[19px] font-semibold leading-snug">{lastPlace.location}</p>
+              <p className="num mt-0.5 text-[13px] text-mute">Signalé {dayLabel(lastPlace.date, today).toLowerCase()} à {fmtClock(lastPlace.at, "Europe/Paris")}</p>
+            </>
+          ) : <p className="mt-1 text-dim">Lieu non communiqué.</p>}
+        </section>
+        <section className="px-5 py-5">
+          <p className="text-[13px] text-mute">Risque de titres aujourd&apos;hui</p>
+          <p className="num mt-1 text-[19px] font-semibold leading-snug"><span className={riskTone}>{risk.level}</span> <span className="text-dim">{risk.score}/100</span></p>
+          {full && showMethod && (
+            <ul className="mt-1 text-[13px] text-dim">
+              {risk.parts.length ? risk.parts.map((p) => <li key={p.label} className="num flex justify-between gap-2"><span className="truncate">{p.label}</span><span className="text-fg">+{p.points}</span></li>) : <li>Aucun facteur aujourd&apos;hui.</li>}
+            </ul>
+          )}
+          {!showMethod && <p className="mt-0.5 text-[13px] text-mute">Apparitions filmées, signatures, diplomatie et titres des dernières 24 h.</p>}
+          {full && <button onClick={() => setShowMethod((v) => !v)} className="mt-0.5 text-[13px] text-accent hover:underline">{showMethod ? "Masquer le calcul" : "Voir le calcul"}</button>}
+        </section>
       </div>
 
-      {/* Graphique + fil */}
-      <div className="grid gap-4 xl:grid-cols-[1fr_420px]">
-        <div className="min-w-0 space-y-4">
-          <Panel bodyClass="p-0">
-            <TradingChart asset={asset} onAsset={setAsset} tf={tf} onTf={setTf} markers={markers} height={480} minimal={proto}
-              onMarkerClick={(id) => { const it = all.find((x) => x.id === id); if (it) setSel(it); }} />
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-4 py-2 text-[10.5px] text-mute">
-              <span className="flex items-center gap-1.5"><span className="grid h-3.5 w-3.5 place-items-center rounded-full bg-gold text-[8px] font-bold text-white">T</span>Post de Trump</span>
-              <span className="flex items-center gap-1.5"><span className="grid h-3.5 w-3.5 place-items-center rounded-full bg-down text-[8px] font-bold text-white">A</span>Actualité à fort impact</span>
-              <span>Jaune = impact modéré · rouge = élevé · un chiffre = plusieurs éléments au même moment</span>
-            </div>
-          </Panel>
-
-          <Panel title="Réaction du marché" subtitle={sel ? `${ins.name} après : ${sel.title}` : "Clique un élément du fil ou une pastille du graphique"}
-            right={sel && <button onClick={() => setSel(null)} className="text-[11px] text-mute hover:text-fg">Effacer</button>}>
+      {/* Graphique et fil */}
+      <div className="desk xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="desk grid-rows-[auto_1fr]">
+          <TradingChart asset={asset} onAsset={setAsset} tf={tf} onTf={setTf} events={events} selectedId={sel?.id} height={480} minimal={!full}
+            onEventClick={(e) => { const it = all.find((x) => x.id === e.id); if (it) setSel(it); }} />
+          <section className="px-5 py-4">
             {sel && reaction ? (
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {([["+1 h", reaction.h1], ["+4 h", reaction.h4], ["+24 h", reaction.d1], ["Depuis", reaction.now]] as [string, number | string][]).map(([l, v]) => (
-                  <div key={l} className="rounded-xl border border-line bg-panel-2 px-3 py-2.5">
-                    <p className="text-[10px] uppercase tracking-wider text-mute">{l}</p>
-                    {typeof v === "string"
-                      ? <p className="flex items-center gap-1.5 pt-1.5 text-[12px] font-semibold text-gold"><span className="live-dot h-1.5 w-1.5 rounded-full bg-gold" />{v}</p>
-                      : <p className={clsx("num text-xl font-bold", tone(v))}>{fmtPct(v)}</p>}
-                  </div>
-                ))}
-              </div>
-            ) : <p className="text-xs text-mute">{sel ? "Cet élément est hors de la période affichée : choisis une unité de temps plus longue (1H, 4H ou 1J)." : "La réaction se mesure sur l'actif affiché, à +1 h, +4 h et +24 h après la publication."}</p>}
-          </Panel>
+              <>
+                <div className="flex items-baseline justify-between gap-4">
+                  <p className="min-w-0 truncate text-dim">{ins.name} après « {sel.title} »</p>
+                  <button onClick={() => setSel(null)} className="shrink-0 text-[13px] text-mute hover:text-fg">Fermer</button>
+                </div>
+                <dl className="num mt-2 flex flex-wrap gap-x-12 gap-y-2">
+                  {([["Après 1 h", reaction.h1], ["Après 4 h", reaction.h4], ["Après 24 h", reaction.d1], ["Jusqu'à maintenant", reaction.now]] as [string, number | string][]).map(([l, v]) => (
+                    <div key={l}><dt className="text-[13px] text-mute">{l}</dt><dd className={clsx("font-semibold", typeof v === "string" ? "text-[15px] leading-8 text-dim" : clsx("text-[22px]", tone(v)))}>{typeof v === "string" ? v : fmtPct(v)}</dd></div>
+                  ))}
+                </dl>
+              </>
+            ) : <p className="text-dim">{sel ? "Cet élément est hors de la période affichée : choisis une unité de temps plus longue (1H, 4H ou 1J)." : "Choisis un post du fil ou un repère du graphique pour mesurer la réaction du marché après 1 h, 4 h et 24 h."}</p>}
+          </section>
         </div>
 
         {/* Sur grand écran, le fil prend exactement la hauteur de la colonne graphique */}
-        <div className="relative min-w-0 xl:min-h-0">
-        <Panel
-          title={<span className="flex items-center gap-2">Fil Trump <LiveDot /></span>}
-          subtitle="Posts Truth Social et actualités, scorés selon leur potentiel d'impact"
-          right={<FreshDot {...feedFresh} />}
-          bodyClass="p-0"
-          className="xl:absolute xl:inset-0"
-        >
-          <div className="flex items-center gap-2 border-b border-line px-4 py-2">
-            <Segmented value={kind} onChange={setKind} size="xs" options={[{ value: "all", label: "Tout" }, { value: "post", label: "Ses posts" }, { value: "high", label: "Fort impact" }]} />
-            <span className="ml-auto text-[10.5px] text-mute">{feed.length} éléments</span>
-          </div>
-          <div className="max-h-[640px] overflow-y-auto xl:h-[calc(100%-41px)] xl:max-h-none">
-            {error ? <div className="p-4"><ErrorState error={error} /></div> : isLoading && !data ? (
-              <div className="space-y-3 p-4">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-24" />)}</div>
-            ) : feed.length ? feed.map(({ main, repeats }) => (
-              <TrumpCard key={main.id} it={main} repeats={repeats} withRead active={sel?.id === main.id} onClick={() => pick(main)} />
-            )) : <p className="p-6 text-center text-xs text-mute">Aucun élément pour ce filtre.</p>}
-            {data?.errors?.map((e) => <p key={e} className="px-4 py-2 text-[10.5px] text-down">{e}</p>)}
-          </div>
-        </Panel>
+        <div className="relative min-w-0">
+          <section className="flex flex-col xl:absolute xl:inset-0">
+            <header className="flex items-center justify-between gap-3 border-b border-line px-3 pt-2">
+              <Segmented value={kind} onChange={setKind} options={[{ value: "all", label: "Tout" }, { value: "post", label: "Ses posts" }, { value: "high", label: "Fort impact" }]} />
+              <span className="px-2"><FreshDot {...feedFresh} /></span>
+            </header>
+            <div className="max-h-[640px] min-h-0 flex-1 overflow-y-auto xl:max-h-none">
+              {error ? <div className="p-5"><ErrorState error={error} /></div> : isLoading && !data ? (
+                <div className="space-y-3 p-5">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-16" />)}</div>
+              ) : feed.length ? feed.map(({ main, repeats }) => (
+                <TrumpCard key={main.id} it={main} repeats={repeats} withRead active={sel?.id === main.id} onClick={() => pick(main)} />
+              )) : <p className="p-5 text-dim">Rien pour ce filtre.</p>}
+              {data?.errors?.map((e) => <p key={e} className="px-5 py-2 text-[13px] text-mute">{e}</p>)}
+            </div>
+          </section>
         </div>
       </div>
 
-      {/* Agenda + biais */}
-      <div className="grid gap-4 xl:grid-cols-[1fr_420px]">
-        <Panel
-          title="Agenda du président"
-          subtitle="Agenda public de la Maison Blanche et pool reports, compilés par Factba.se"
-          bodyClass="p-0"
+      {/* Agenda et biais */}
+      <div className="desk xl:grid-cols-[minmax(0,1fr)_400px]">
+        <Panel title="Agenda du président" bodyClass=""
           right={<>
             <Segmented value={keyOnly} onChange={setKeyOnly} size="xs" options={[{ value: "key", label: "Moments clés" }, { value: "all", label: "Tout" }]} />
             <Segmented value={tz} onChange={setTz} size="xs" options={[{ value: "Europe/Paris", label: "Paris" }, { value: "America/New_York", label: "New York" }]} />
-          </>}
-        >
-          <div className="flex gap-1 overflow-x-auto border-b border-line px-3 py-2">
+          </>}>
+          <div className="no-bar flex gap-5 overflow-x-auto px-5 pb-1 text-[13px]">
             {days.map((d) => (
-              <button key={d} onClick={() => setDay(d)}
-                className={clsx("whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors", d === curDay ? "bg-electric/30 text-white ring-1 ring-inset ring-electric-2/60" : "text-mute hover:text-fg")}>
-                {dayLabel(d, today)}
-              </button>
+              <button key={d} onClick={() => setDay(d)} className={clsx("whitespace-nowrap py-1", d === curDay ? "font-semibold text-accent" : "text-dim hover:text-fg")}>{dayLabel(d, today)}</button>
             ))}
           </div>
-          {aErr ? <div className="p-4"><ErrorState error={aErr} hint="L'agenda est une source complémentaire : le reste du module fonctionne." /></div> : !agendaRaw ? <Skeleton className="m-4 h-40" /> : (
-            <ol className="relative max-h-[360px] overflow-y-auto px-4 py-3">
-              {dayEvents.length ? dayEvents.map((e: AgendaEvent) => {
-                const past = e.at != null && e.at < now;
-                return (
-                  <li key={e.id} className={clsx("relative flex gap-4 pb-3 pl-5", past && "opacity-60")}>
-                    <span className="absolute left-[5px] top-2 h-full w-px bg-line-2" />
-                    <span className={clsx("absolute left-0 top-1.5 h-[11px] w-[11px] rounded-full border-2 border-bg", e.filmed ? "bg-down shadow-[0_0_8px_var(--color-down)]" : EVENT_META[e.kind].key ? "bg-gold" : "bg-mute")} />
-                    <span className="num w-14 shrink-0 pt-0.5 text-[12px] font-semibold text-dim">{e.at ? fmtClock(e.at, tz) : "—"}</span>
-                    <div className="min-w-0 flex-1">
-                      <div className="mb-0.5 flex flex-wrap items-center gap-1.5">
-                        <Badge tone={EVENT_META[e.kind].tone}>{EVENT_META[e.kind].label}</Badge>
-                        {e.filmed && <Badge tone="down">● Filmé</Badge>}
-                        {e.location && <span className="truncate text-[10.5px] text-mute">{e.location}</span>}
-                      </div>
-                      <p className="text-[12.5px] leading-snug text-fg">{e.details.replace(/^TBD:\s*/, "")}</p>
-                    </div>
-                  </li>
-                );
-              }) : <li className="py-6 text-center text-xs text-mute">{keyOnly === "key" ? "Aucun moment clé ce jour-là. Passe sur « Tout » pour voir les déplacements." : "Pas d'événement publié ce jour-là."}</li>}
+          {aErr ? <div className="p-5"><ErrorState error={aErr} hint="Le reste de la page fonctionne sans l'agenda." /></div> : !agendaRaw ? <Skeleton className="m-5 h-40" /> : (
+            <ol className="max-h-[400px] overflow-y-auto px-5 pb-4">
+              {dayEvents.length ? dayEvents.map((e: AgendaEvent) => (
+                <li key={e.id} className={clsx("flex gap-5 border-t border-line py-2.5 first:border-0", e.at != null && e.at < now && "opacity-55")}>
+                  <span className="num w-12 shrink-0 font-semibold">{e.at ? fmtClock(e.at, tz) : ""}</span>
+                  <div className="min-w-0">
+                    <p className="leading-snug">{e.details.replace(/^TBD:\s*/, "")}</p>
+                    <p className="text-[13px] text-mute">{[EVENT_META[e.kind].label, e.filmed && "filmé", e.location].filter(Boolean).join(", ")}</p>
+                  </div>
+                </li>
+              )) : <li className="py-4 text-dim">{keyOnly === "key" ? "Aucun moment clé ce jour-là. « Tout » affiche aussi les déplacements." : "Rien de publié ce jour-là."}</li>}
             </ol>
           )}
         </Panel>
 
-        <div className="min-w-0 space-y-4">
-          <Panel title="Biais Trump sur 24 h" subtitle={`Marchés Olinvest · ${bias.n} éléments à impact modéré ou plus`}>
+        <div className="desk content-stretch">
+          <Panel title="Biais sur 24 h" subtitle={`Effet typique des ${bias.n} titres marquants, pondéré par leur impact`}>
             <div className="space-y-3">
               {([["Or", bias.gold, "XAUUSD"], ["Nasdaq 100", bias.nasdaq, "NDX"], ["EUR/USD", bias.eurusd, "EURUSD"]] as [string, number, string][]).map(([n, v, id]) => (
                 <button key={n} onClick={() => setAsset(id)} className="block w-full text-left">
-                  <div className="mb-1 flex items-center justify-between text-[12px]">
-                    <span className="font-semibold">{n}</span>
-                    <span className={clsx("num font-bold", tone(v))}>{v > 15 ? "Haussier" : v < -15 ? "Baissier" : "Neutre"} · {v > 0 ? "+" : ""}{Math.round(v)}</span>
-                  </div>
-                  <div className="relative h-2 rounded-full bg-panel-3">
-                    <span className="absolute left-1/2 top-[-3px] h-[14px] w-px bg-line-2" />
-                    <span className={clsx("bar-grow absolute top-0 h-full rounded-full", v >= 0 ? "left-1/2 bg-up" : "right-1/2 bg-down")} style={{ width: `${Math.abs(v) / 2}%` }} />
-                  </div>
+                  <span className="mb-1.5 flex justify-between">
+                    <span>{n}</span>
+                    <span className="num"><Badge tone={v > 15 ? "up" : v < -15 ? "down" : "neutral"}>{v > 15 ? "Haussier" : v < -15 ? "Baissier" : "Neutre"}</Badge> <span className="text-dim">{v > 0 ? "+" : ""}{Math.round(v)}</span></span>
+                  </span>
+                  <CenterBar value={v} />
                 </button>
               ))}
-              <p className="text-[10.5px] leading-relaxed text-mute">Somme des effets typiques de chaque titre, pondérés par son score d&apos;impact. Indicatif : à croiser avec le prix et le COT.</p>
             </div>
           </Panel>
-          <Panel title="Thèmes dominants" subtitle="Sur le fil en cours">
-            <div className="space-y-1.5">
-              {themes.map(([t, n]) => (
-                <div key={t} className="flex items-center gap-2 text-[11.5px]">
-                  <span className="w-36 truncate text-dim">{t}</span>
-                  <div className="h-1.5 flex-1 rounded-full bg-panel-3"><div className="bar-grow h-full rounded-full bg-gradient-to-r from-gold/60 to-gold" style={{ width: `${(n / (themes[0]?.[1] || 1)) * 100}%` }} /></div>
-                  <span className="num w-6 text-right text-mute">{n}</span>
-                </div>
-              ))}
-              {!themes.length && <p className="text-xs text-mute">—</p>}
-            </div>
-          </Panel>
+          {full && (
+            <Panel title="Thèmes du moment">
+              <div className="space-y-2">
+                {themes.map(([t, n]) => (
+                  <div key={t} className="num flex items-center gap-3 text-[13px]">
+                    <span className="w-36 shrink-0 truncate text-dim">{t}</span><Bar value={n} max={themes[0]?.[1] || 1} tone="neutral" /><span className="w-6 text-right">{n}</span>
+                  </div>
+                ))}
+                {!themes.length && <p className="text-dim">Pas encore assez de titres.</p>}
+              </div>
+            </Panel>
+          )}
         </div>
       </div>
     </div>

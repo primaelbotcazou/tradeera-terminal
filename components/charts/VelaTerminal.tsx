@@ -3,6 +3,7 @@
 // Chargé uniquement côté navigateur : Vela dessine en WebGL/Canvas.
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { VelaWorkspace } from "@luxalgo/vela/workspace";
+import { T } from "@/lib/theme";
 
 export interface PineScript { name: string; script: string }
 export interface VelaHandle {
@@ -12,10 +13,6 @@ export interface VelaHandle {
   addNative: (type: string) => void;
 }
 
-const OLIN = {
-  bg: "#05071c", panel: "#0a0d2e", panel2: "#10143a", line: "#1c2152", fg: "#e8ecf4", dim: "#a3b0c4",
-  electric: "#4a48e0", up: "#1fcf8a", down: "#f2475e",
-};
 
 export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: PineScript[]; onSymbol?: (s: string) => void }>(
   function VelaTerminal({ symbol, scripts, onSymbol }, ref) {
@@ -65,11 +62,11 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
           registerLocale(fr.default);
           const theme = createTheme({
             base: "dark",
-            accent: OLIN.electric,
-            radius: "md",
-            font: "Inter, system-ui, sans-serif",
-            colors: { background: OLIN.bg },
-            tokens: { "surface-elev": OLIN.panel2 },
+            accent: T.electric2,
+            radius: "sm",
+            font: T.font,
+            colors: { background: T.bg },
+            tokens: { "surface-elev": T.raised },
           });
           const ws = new VelaWorkspace(host.current, {
             layout: false,
@@ -78,8 +75,8 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
             live: true,
             locale: "fr",
             theme,
-            upColor: OLIN.up,
-            downColor: OLIN.down,
+            upColor: T.up,
+            downColor: T.down,
             persist: "olin-terminal-chart-v2",
             providers: {
               olin: () => olinProvider,
@@ -95,7 +92,7 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
           ws.chart.on("market:changed", noMark);
           // Annonces éco à fort impact en étiquettes sur l'axe du temps.
           const { ecoMarks } = await import("@/lib/vela/ecoMarks");
-          const eco = ws.chart.marks.defineGroup({ id: "eco", label: "Annonces éco ★★★" });
+          const eco = ws.chart.marks.defineGroup({ id: "eco", label: "Annonces éco à fort impact" });
           const loadMarks = () => { const sym = ws.chart.market?.symbol ?? symbol; void ecoMarks(sym).then((m) => { if (!disposed) eco.set(m); }).catch(() => {}); };
           loadMarks();
           ws.chart.on("market:changed", loadMarks);
@@ -116,26 +113,26 @@ export const VelaTerminal = forwardRef<VelaHandle, { symbol: string; scripts: Pi
     }, []);
 
     return (
-      <div className="relative h-full w-full overflow-hidden rounded-xl border border-line bg-bg">
+      <div className="relative h-full w-full overflow-hidden bg-bg">
         <div ref={host} className="olin-vela absolute inset-0" />
         {state === "loading" && (
-          <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-mute">Chargement du graphique…</div>
+          <div className="pointer-events-none absolute inset-0 grid place-items-center text-[14px] text-mute">Chargement du graphique…</div>
         )}
         {dataErr && state !== "error" && (
-          <div className="absolute left-1/2 top-16 z-10 -translate-x-1/2 rounded-lg border border-down/40 bg-panel px-4 py-2.5 text-center text-xs text-dim shadow-xl">
+          <div className="absolute left-1/2 top-16 z-10 -translate-x-1/2 rounded-lg border border-down/40 bg-panel px-4 py-2.5 text-center text-[13px] text-dim">
             Données momentanément indisponibles pour <b className="text-fg">{dataErr}</b> (source de prix saturée).
             <button onClick={() => { setDataErr(null); void wsRef.current?.chart.setMarket({ symbol: "BTCUSDT" }); }} className="ml-2 text-accent hover:underline">Voir le Bitcoin</button>
             <button onClick={() => setDataErr(null)} className="ml-2 text-mute hover:text-fg">✕</button>
           </div>
         )}
         {proxyNote && !dataErr && (
-          <div className="absolute bottom-12 left-1/2 z-10 -translate-x-1/2 rounded-md border border-line bg-panel/90 px-3 py-1.5 text-[11px] text-dim">
+          <div className="absolute bottom-12 left-1/2 z-10 -translate-x-1/2 rounded-md border border-line bg-panel/90 px-3 py-1.5 text-[13px] text-dim">
             Source principale lente : prix affichés via {proxyNote}.
             <button onClick={() => setProxyNote(null)} className="ml-2 text-mute hover:text-fg">✕</button>
           </div>
         )}
         {state === "error" && (
-          <div className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-down">Le graphique n&apos;a pas pu démarrer : {err}</div>
+          <div className="absolute inset-0 grid place-items-center p-6 text-center text-[14px] text-down">Le graphique n&apos;a pas pu démarrer : {err}</div>
         )}
       </div>
     );
