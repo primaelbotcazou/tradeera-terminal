@@ -9,8 +9,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "^5.3.0",
-    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/hanken-grotesk": "^5.3.1",
     "@fontsource/staatliches": "^5.3.0",
     "@luxalgo/vela": "^0.10.19",
     "@luxalgo/vela-pinets": "^0.3.5",

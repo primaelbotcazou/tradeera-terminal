@@ -1,8 +1,11 @@
 import { cached, fetchJson, fetchText } from "../http";
+import { fmtStat } from "../format";
+import { officialRelease, releaseTtl } from "../releaseDates";
 
 // Publications macro US (FRED / ALFRED de la Fed de St. Louis).
 // Avec FRED_API_KEY (gratuite) : dates de publication exactes + valeur publiée à l'époque (1re estimation).
-// Sans clé : valeurs révisées et dates de publication estimées selon le calendrier habituel.
+// Sans clé : valeurs révisées (BLS, BEA) et dates officielles relevées dans lib/releaseDates.ts.
+// Le taux de la Fed vient de la Fed de New York : fourchette cible, à jour le lendemain de chaque décision.
 
 export type MacroKind = "CPI" | "NFP" | "UNRATE" | "PCE" | "GDP" | "FED";
 export type Tone = "hawkish" | "dovish" | "neutral";
@@ -74,7 +77,7 @@ const ALT: Record<string, { bls?: string; dbn?: string; ceil25?: boolean }> = {
 let blsBatch: Promise<Record<string, Obs[]>> | null = null;
 async function blsAll(): Promise<Record<string, Obs[]>> {
   // Une seule requête pour toutes les séries BLS (limite quotidienne de l'API publique)
-  return cached("bls:all", 3600 * 6, async () => {
+  return cached("bls:all", releaseTtl(3600 * 6, 900), async () => {
     const ids = Object.values(ALT).flatMap((a) => (a.bls ? [a.bls] : []));
     const y = new Date().getUTCFullYear();
     const res = await fetch("https://api.bls.gov/publicAPI/v2/timeseries/data/", {
@@ -108,6 +111,16 @@ async function fromAlt(series: string): Promise<Obs[]> {
   }).filter((o) => o.date >= START && isFinite(o.value));
 }
 
+/** Fourchette cible de la Fed, jour par jour (Fed de New York, sans clé) : borne haute. */
+async function fromNyFed(): Promise<Obs[]> {
+  const end = new Date().toISOString().slice(0, 10);
+  const d = await fetchJson<{ refRates: { effectiveDate: string; targetRateTo?: number }[] }>(
+    `https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=${START}&endDate=${end}&type=rate`, 3600, 15000);
+  const obs = d.refRates.flatMap((r) => (r.targetRateTo == null ? [] : [{ date: r.effectiveDate, value: Number(r.targetRateTo) }]));
+  if (!obs.length) throw new Error("Fed de New York : réponse vide");
+  return obs.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 function weekday(d: Date) {
   const x = new Date(d);
@@ -138,7 +151,7 @@ function estimateRelease(kind: MacroKind, period: string): string {
 }
 
 function fmt(v: number, s: Spec) {
-  return `${v > 0 && s.transform === "mom_diff" ? "+" : ""}${v.toFixed(s.decimals)}${s.unit}`;
+  return fmtStat(`${v > 0 && s.transform === "mom_diff" ? "+" : ""}${v.toFixed(s.decimals)}${s.unit}`).replace(/(\d)k$/, "$1\u00a0k");
 }
 
 function buildReleases(spec: Spec, obs: Obs[], exact: boolean): MacroRelease[] {
@@ -170,13 +183,14 @@ function buildReleases(spec: Spec, obs: Obs[], exact: boolean): MacroRelease[] {
     const eps = spec.kind === "NFP" ? 25 : 0.05;
     const up = spec.higherIs;
     const down: Tone = up === "hawkish" ? "dovish" : "hawkish";
+    const known = exact && cur.released ? cur.released : officialRelease(spec.kind, cur.period);
     out.push({
       kind: spec.kind, label: spec.label,
-      date: exact && cur.released ? cur.released : estimateRelease(spec.kind, cur.period),
+      date: known ?? estimateRelease(spec.kind, cur.period),
       period: cur.period, value: cur.value, previous: prev.value,
       display: fmt(cur.value, spec), prevDisplay: fmt(prev.value, spec),
       tone: Math.abs(diff) < eps ? "neutral" : diff > 0 ? up : down,
-      estimatedDate: !(exact && cur.released),
+      estimatedDate: !known,
     });
   }
   return out;
@@ -206,14 +220,14 @@ export function macroScore(rel: MacroRelease[]): MacroScore {
 
 export async function getMacro(): Promise<{ releases: MacroRelease[]; exact: boolean; score: MacroScore }> {
   const key = process.env.FRED_API_KEY;
-  return cached(`macro:${key ? "api" : "csv"}`, 3600, async () => {
+  return cached(`macro:${key ? "api" : "csv"}`, releaseTtl(3600, 300), async () => {
     const results = await Promise.allSettled(
       MACRO_SPECS.map(async (s) => {
         const exact = Boolean(key) && s.kind !== "FED";
-        const obs = key
-          ? s.kind === "FED"
-            ? await fromApiLatest(s.series, key).catch(() => fromCsv(s.series)).catch(() => fromAlt(s.series))
-            : await fromApi(s.series, key).catch(() => fromCsv(s.series)).catch(() => fromAlt(s.series))
+        const obs = s.kind === "FED"
+          ? await fromNyFed().catch(() => (key ? fromApiLatest(s.series, key) : fromCsv(s.series))).catch(() => fromAlt(s.series))
+          : key
+            ? await fromApi(s.series, key).catch(() => fromCsv(s.series)).catch(() => fromAlt(s.series))
           : await fromCsv(s.series).catch(() => fromAlt(s.series));
         return buildReleases(s, obs, exact && obs.some((o) => o.released));
       }),
@@ -224,6 +238,8 @@ export async function getMacro(): Promise<{ releases: MacroRelease[]; exact: boo
       throw new Error(key ? reason.message : `${reason.message}. Ajoutez une clé gratuite FRED_API_KEY dans Vercel pour utiliser l'API officielle.`);
     }
     releases.sort((a, b) => a.date.localeCompare(b.date));
-    return { releases, exact: Boolean(key), score: macroScore(releases) };
+    // « Exact » : aucune date estimée sur les deux dernières années, celles que montrent le graphique et les statistiques
+    const since = iso(new Date(Date.now() - 730 * 864e5));
+    return { releases, exact: releases.every((r) => !r.estimatedDate || r.date < since), score: macroScore(releases) };
   });
 }

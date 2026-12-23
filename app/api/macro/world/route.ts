@@ -6,7 +6,7 @@ export const maxDuration = 30;
 
 export async function GET() {
   try {
-    return json(await getWorldMacro(), 3600);
+    return json(await getWorldMacro(), 600);
   } catch (e) {
     return jsonError(e);
   }

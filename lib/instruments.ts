@@ -30,13 +30,23 @@ export const INSTRUMENTS: Instrument[] = [
   { id: "NZDUSD", name: "NZD/USD", yahoo: "NZDUSD=X", cls: "fx", digits: 5 },
   { id: "USDCAD", name: "USD/CAD", yahoo: "CAD=X", cls: "fx", digits: 5 },
   { id: "DXY", name: "Dollar Index", yahoo: "DX-Y.NYB", cls: "fx", digits: 3 },
-  { id: "US10Y", name: "Taux US 10 ans", yahoo: "^TNX", cls: "rates", digits: 3 },
+  { id: "US10Y", name: "US 10 ans", yahoo: "^TNX", cls: "rates", digits: 3 },
   { id: "VIX", name: "VIX", yahoo: "^VIX", cls: "index", digits: 2 },
   { id: "BTCUSD", name: "Bitcoin", yahoo: "BTC-USD", cls: "crypto", digits: 0, binance: "btcusdt" },
   { id: "ETHUSD", name: "Ethereum", yahoo: "ETH-USD", cls: "crypto", digits: 1, binance: "ethusdt" },
 ];
 
 export const BY_ID = Object.fromEntries(INSTRUMENTS.map((i) => [i.id, i])) as Record<string, Instrument>;
+
+/** Nom avec son article, pour les phrases : « pèse sur l'or » */
+const ARTICLE: Record<string, string> = {
+  XAUUSD: "l'or", XAGUSD: "l'argent", WTI: "le pétrole", NATGAS: "le gaz naturel", COPPER: "le cuivre", SPX: "le S&P 500", NDX: "le Nasdaq 100", DJI: "le Dow Jones",
+  DAX: "le DAX", CAC: "le CAC 40", FTSE: "le FTSE 100", NIKKEI: "le Nikkei", DXY: "le dollar", US10Y: "le taux à 10 ans", VIX: "le VIX", BTCUSD: "le bitcoin", ETHUSD: "l'ether",
+};
+export const withArticle = (id: string) => ARTICLE[id] ?? `l'${BY_ID[id]?.name ?? id}`.replace(/^l'(?=[^aeiouAEIOU])/, "le ");
+
+/** Actifs que la hausse du dollar et des taux américains fait monter ; les autres baissent */
+export const RISES_WITH_USD = ["DXY", "USDJPY", "USDCHF", "USDCAD", "US10Y", "VIX"];
 
 export const TICKER_IDS = ["SPX", "NDX", "DAX", "XAUUSD", "WTI", "EURUSD", "GBPUSD", "USDJPY", "DXY", "US10Y", "VIX", "BTCUSD", "ETHUSD"];
 

@@ -289,7 +289,7 @@ export async function getSpark(symbols: string[], _range = "1y", interval: Inter
   const res = await Promise.allSettled(symbols.map((s) => getSeries(s, interval)));
   res.forEach((r, i) => {
     if (r.status !== "fulfilled") return;
-    const cs = r.value.candles.slice(-260);
+    const cs = r.value.candles.slice(-380);
     out[symbols[i]] = { t: cs.map((c) => c.time), c: cs.map((c) => c.close), prev: r.value.prevClose };
   });
   return out;
@@ -297,7 +297,7 @@ export async function getSpark(symbols: string[], _range = "1y", interval: Inter
 
 // --- Cotations instantanées (CNBC groupé, sinon dernière bougie) --------------------------
 interface CnbcQuote { symbol: string; last?: string; change?: string; change_pct?: string; previous_day_closing?: string; ExtendedMktQuote?: unknown }
-async function cnbcQuotes(syms: string[], ttl = 15): Promise<Record<string, { price: number; prev: number }>> {
+async function cnbcQuotes(syms: string[], ttl = 4): Promise<Record<string, { price: number; prev: number }>> {
   return cached(`cq:${ttl}:${syms.join("|")}`, ttl, async () => {
     const out: Record<string, { price: number; prev: number }> = {};
     for (let i = 0; i < syms.length; i += 25) {

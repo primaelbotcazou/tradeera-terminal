@@ -1,27 +1,34 @@
 import { cached } from "./http";
 import { INSTRUMENTS, BY_ID, type Instrument } from "./instruments";
-import { getSeries, getSpark, type Candle } from "./sources/prices";
+import { getQuotes, getSeries, getSpark, type Candle } from "./sources/prices";
 
-export interface HeatCell { id: string; name: string; cls: Instrument["cls"]; price: number; d1: number; w1: number; m1: number; m3: number; ytd: number; spark: number[] }
+export interface HeatCell { id: string; name: string; cls: Instrument["cls"]; price: number; d1: number; w1: number; m1: number; m3: number; ytd: number | null; /** Tracés : 30 séances, trois mois, depuis janvier */ spark: number[]; sparkM3: number[]; sparkYtd: number[] }
 
+/** Une trentaine de points suffit à un petit tracé */
+const thin = (v: number[]) => { const n = Math.ceil(v.length / 30); return v.filter((_, i) => (v.length - 1 - i) % n === 0); };
 const pct = (a: number, b: number | undefined) => (b ? ((a - b) / b) * 100 : 0);
 
 export async function getHeatmap(): Promise<HeatCell[]> {
-  return cached("heatmap", 120, async () => {
-    // Une requête groupée pour tous les actifs (au lieu d'une par actif)
-    const data = await getSpark(INSTRUMENTS.map((i) => i.yahoo), "1y", "1d");
+  return cached("heatmap", 5, async () => {
+    // L'historique journalier est en cache ; le prix et la variation du jour viennent des mêmes cotations
+    // que la liste des marchés, pour qu'un actif n'affiche jamais deux variations différentes
+    const symbols = INSTRUMENTS.map((i) => i.yahoo);
+    const [data, quotes] = await Promise.all([getSpark(symbols, "1y", "1d"), getQuotes(symbols).catch(() => ({} as Awaited<ReturnType<typeof getQuotes>>))]);
     const year = new Date().getUTCFullYear();
     return INSTRUMENTS.flatMap((ins) => {
       const d = data[ins.yahoo];
       if (!d || d.c.length < 2) return [];
       const c = d.c, t = d.t;
-      const last = c.at(-1)!;
-      let ytdBase: number | undefined;
-      for (let k = 0; k < t.length; k++) if (new Date(t[k] * 1000).getUTCFullYear() < year) ytdBase = c[k];
+      const q = quotes[ins.yahoo];
+      const last = q?.price ?? c.at(-1)!;
+      // Dernière clôture à cette date ou avant : la crypto cote sept jours sur sept, les autres marchés cinq
+      const closeBefore = (limit: number) => { let v: number | undefined; for (let k = 0; k < t.length && t[k] <= limit; k++) v = c[k]; return v; };
+      const day = (n: number) => t.at(-1)! - n * 86400;
+      const ytdBase = closeBefore(Date.UTC(year, 0, 1) / 1000 - 1);
       return [{
         id: ins.id, name: ins.name, cls: ins.cls, price: last,
-        d1: pct(last, c.at(-2)), w1: pct(last, c.at(-6)), m1: pct(last, c.at(-22)), m3: pct(last, c.at(-64)), ytd: pct(last, ytdBase),
-        spark: c.slice(-30),
+        d1: q?.changePct ?? pct(last, c.at(-2)), w1: pct(last, closeBefore(day(7))), m1: pct(last, closeBefore(day(30))), m3: pct(last, closeBefore(day(91))), ytd: ytdBase == null ? null : pct(last, ytdBase),
+        spark: c.slice(-30), sparkM3: thin(c.filter((_, k) => t[k] >= day(91))), sparkYtd: thin(c.filter((_, k) => t[k] >= Date.UTC(year, 0, 1) / 1000)),
       } satisfies HeatCell];
     });
   });
@@ -51,6 +58,8 @@ export interface Seasonality {
   path: { day: number; avg: number }[]; // trajectoire moyenne cumulée (en %) selon le jour de l'année
   current: { day: number; value: number }[]; // trajectoire de l'année en cours
   yearly: { year: number; ret: number }[];
+  /** Années complètes que la source garde en mémoire pour cet actif */
+  available: number;
 }
 
 const dayOfYear = (t: number) => {
@@ -116,6 +125,7 @@ export async function getSeasonality(id: string, nYears = 15): Promise<Seasonali
     for (let d = 1; d <= 366; d++) if (counts[d]) path.push({ day: d, avg: sums[d] / counts[d] });
     const cur = byYear.get(thisYear) || [];
     const current = cur.map((c) => ({ day: dayOfYear(c.time), value: pct(c.close, cur[0].open) }));
-    return { id, name: ins.name, years, monthly, path, current, yearly };
+    const available = new Set(s.candles.map((c) => new Date(c.time * 1000).getUTCFullYear()).filter((y) => y < thisYear)).size;
+    return { id, name: ins.name, years, monthly, path, current, yearly, available };
   });
 }

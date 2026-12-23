@@ -1,54 +1,64 @@
 "use client";
 import { useMemo, useState } from "react";
 import clsx from "clsx";
+import { T, alpha } from "@/lib/theme";
 import { useApi } from "@/lib/useApi";
-import { Panel, Segmented, Badge, Skeleton, ErrorState } from "@/components/ui";
-import EChart, { AXIS, TOOLTIP } from "@/components/charts/EChart";
-import { fmtNum, fmtCompact, timeAgo } from "@/lib/format";
+import { Panel, Segmented, Badge, Skeleton, ErrorState, Fact, Bar } from "@/components/ui";
+import EChart, { AXIS, LEGEND, TOOLTIP } from "@/components/charts/EChart";
+import { MONTHS, fmtNum, fmtCompact, fmtMoney, timeAgo } from "@/lib/format";
 
 interface Flow { contract: string; expiry: string; type: "C" | "P"; strike: number; volume: number; oi: number; last: number; premium: number; iv: number; delta: number; side: string; sentiment: "Haussier" | "Baissier" | "Neutre"; ratio: number; dte: number }
 interface Opt {
-  id: string; name: string; spot: number; asOf: string; iv30?: number; pcVolume: number; pcOI: number; callVolume: number; putVolume: number;
+  id: string; name: string; source: string; delay: string; spot: number; asOf: string; iv30?: number; pcVolume: number; pcOI: number; callVolume: number; putVolume: number;
   callPremium: number; putPremium: number; totalGex: number; gammaFlip: number | null; callWall: number | null; putWall: number | null;
   maxPain: number | null; maxPainExpiry: string | null; gexByStrike: { strike: number; call: number; put: number }[]; byExpiry: { expiry: string; call: number; put: number }[]; flow: Flow[];
 }
 
-const UNDERLYINGS = ["SPX", "SPY", "NDX", "QQQ", "IWM", "VIX", "GLD", "SLV", "USO", "TLT", "FXE", "UUP", "IBIT", "NVDA", "TSLA", "AAPL"];
-const money = (v: number) => `$${fmtCompact(v)}`;
-
-function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: string }) {
-  return (
-    <div className="panel px-4 py-3">
-      <p className="text-[10.5px] font-semibold uppercase tracking-wider text-mute">{label}</p>
-      <p className={clsx("num mt-0.5 text-xl font-bold", tone)}>{value}</p>
-      {sub && <p className="text-[10.5px] text-mute">{sub}</p>}
-    </div>
-  );
-}
+const UNDERLYINGS = ["BTC", "ETH", "SPX", "SPY", "NDX", "QQQ", "IWM", "VIX", "GLD", "SLV", "USO", "TLT", "FXE", "UUP", "IBIT", "NVDA", "TSLA", "AAPL"];
+const strike = (v: number) => fmtNum(v, Number.isInteger(v) ? 0 : v < 50 ? 1 : 2);
+/** « 23 déc. » */
+const day = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
 
 export default function OptionsPage() {
-  const [id, setId] = useState("SPY");
+  const [id, setId] = useState("BTC");
   const [filter, setFilter] = useState<"all" | "C" | "P">("all");
-  const { data, error, isLoading } = useApi<Opt>(`/api/options?id=${id}`, 120);
+  const { data, error } = useApi<Opt>(`/api/options?id=${id}`, 60, { keepPreviousData: false });
 
   const gexOpt = useMemo(() => {
     if (!data) return {};
     const g = data.gexByStrike;
-    const mark = (v: number | null, name: string, color: string) => (v == null ? [] : [{ yAxis: String(v), name, lineStyle: { color, type: "dashed" }, label: { formatter: `${name} ${v}`, color, fontSize: 10, position: "insideEndTop" } }]);
-    const closest = g.length ? g.reduce((b, x) => (Math.abs(x.strike - data.spot) < Math.abs(b.strike - data.spot) ? x : b)).strike : null;
+    // Place d'un prix sur l'échelle des strikes : entre deux strikes, au prorata
+    const at = (v: number) => {
+      const i = g.findIndex((x) => x.strike >= v);
+      if (i < 0) return g.length - 0.5;
+      if (i === 0) return 0.5;
+      return i - 0.5 + (v - g[i - 1].strike) / (g[i].strike - g[i - 1].strike);
+    };
+    const marks = [
+      { v: data.spot, name: `Prix ${strike(Math.round(data.spot * (data.spot < 1000 ? 100 : 1)) / (data.spot < 1000 ? 100 : 1))}`, color: T.fg, type: "solid" },
+      { v: data.gammaFlip, name: "Bascule", color: T.dim, type: "dashed" },
+      { v: data.callWall, name: "Mur calls", color: T.up, type: "dotted" },
+      { v: data.putWall, name: "Mur puts", color: T.down, type: "dotted" },
+    ].filter((x) => x.v != null).map((x) => ({ ...x, y: at(x.v!) })).sort((x, y) => x.y - y.y);
+    // Deux étiquettes trop proches s'écartent, le trait reste à sa vraie place
+    const gap = g.length / 32;
+    const label = marks.map((x) => x.y);
+    for (let i = 1; i < label.length; i++) label[i] = Math.max(label[i], label[i - 1] + gap);
+    const px = 540 / Math.max(1, g.length);
     return {
-      tooltip: { ...TOOLTIP, axisPointer: { type: "shadow" }, valueFormatter: (v: number) => money(v) },
-      legend: { top: 0, textStyle: { color: "#8a96a8", fontSize: 11 }, icon: "rect", itemWidth: 12, itemHeight: 6 },
-      grid: { left: 60, right: 30, top: 30, bottom: 24 },
-      xAxis: { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(v) } },
-      yAxis: { type: "category", data: g.map((x) => String(x.strike)), ...AXIS, axisLabel: { ...AXIS.axisLabel, interval: Math.max(0, Math.floor(g.length / 25)) } },
+      tooltip: { ...TOOLTIP, axisPointer: { type: "" }, valueFormatter: (v: number) => fmtMoney(v) },
+      legend: { ...LEGEND, data: ["Gamma calls", "Gamma puts"] },
+      grid: { left: 58, right: 92, top: 30, bottom: 24 },
+      xAxis: { type: "value", ...AXIS, splitNumber: 4, axisLabel: { ...AXIS.axisLabel, hideOverlap: true, formatter: (v: number) => fmtCompact(v) } },
+      yAxis: [
+        { type: "category", data: g.map((x) => strike(x.strike)), ...AXIS, axisLabel: { ...AXIS.axisLabel, interval: Math.max(0, Math.floor(g.length / 25)) } },
+        { type: "value", min: 0, max: g.length, show: false },
+      ],
       series: [
-        { name: "Gamma calls", type: "bar", stack: "g", data: g.map((x) => +x.call.toFixed(0)), itemStyle: { color: "rgba(31,207,138,.8)" }, barCategoryGap: "15%",
-          markLine: { silent: true, symbol: "none", data: [
-            ...(closest != null ? [{ yAxis: String(closest), lineStyle: { color: "#e7ecf3", type: "solid" }, label: { formatter: `Spot ${fmtNum(data.spot, 2)}`, color: "#e7ecf3", fontSize: 10, position: "insideEndTop" } }] : []),
-            ...mark(data.gammaFlip, "Flip", "#78a1f5"),
-          ] } },
-        { name: "Gamma puts", type: "bar", stack: "g", data: g.map((x) => +x.put.toFixed(0)), itemStyle: { color: "rgba(242,71,94,.8)" } },
+        { name: "Gamma calls", type: "bar", stack: "g", data: g.map((x) => +x.call.toFixed(0)), itemStyle: { color: alpha(T.up, 0.8) }, barCategoryGap: "18%" },
+        { name: "Gamma puts", type: "bar", stack: "g", data: g.map((x) => +x.put.toFixed(0)), itemStyle: { color: alpha(T.down, 0.8) } },
+        { name: "repères", type: "line", yAxisIndex: 1, data: [], tooltip: { show: false }, markLine: { silent: true, symbol: "none", animation: false,
+          data: marks.map((x, i) => ({ yAxis: x.y, lineStyle: { color: x.color, type: x.type, width: x.type === "solid" ? 1.5 : 1.2 }, label: { position: "end", formatter: x.name, color: x.color, fontSize: 12, fontFamily: T.font, distance: 6, offset: [0, (x.y - label[i]) * px] } })) } },
       ],
     };
   }, [data]);
@@ -56,13 +66,13 @@ export default function OptionsPage() {
   const expOpt = useMemo(() => {
     if (!data) return {};
     return {
-      tooltip: { ...TOOLTIP, axisPointer: { type: "shadow" }, valueFormatter: (v: number) => fmtCompact(Math.abs(v)) },
-      grid: { left: 50, right: 10, top: 10, bottom: 40 },
-      xAxis: { type: "category", data: data.byExpiry.map((e) => e.expiry.slice(5)), ...AXIS, axisLabel: { ...AXIS.axisLabel, rotate: 45 } },
-      yAxis: { type: "value", ...AXIS, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(v) } },
+      tooltip: { ...TOOLTIP, axisPointer: { type: "" }, valueFormatter: (v: number) => fmtCompact(Math.abs(v)) },
+      grid: { left: 50, right: 4, top: 10, bottom: 24 },
+      xAxis: { type: "category", data: data.byExpiry.map((e) => day(e.expiry)), ...AXIS, axisLabel: { ...AXIS.axisLabel, hideOverlap: true } },
+      yAxis: { type: "value", ...AXIS, splitNumber: 3, axisLabel: { ...AXIS.axisLabel, formatter: (v: number) => fmtCompact(Math.abs(v)) } },
       series: [
-        { name: "Calls", type: "bar", stack: "e", data: data.byExpiry.map((e) => e.call), itemStyle: { color: "rgba(31,207,138,.75)" } },
-        { name: "Puts", type: "bar", stack: "e", data: data.byExpiry.map((e) => -e.put), itemStyle: { color: "rgba(242,71,94,.75)" } },
+        { name: "Calls", type: "bar", stack: "e", data: data.byExpiry.map((e) => e.call), itemStyle: { color: alpha(T.up, 0.75) } },
+        { name: "Puts", type: "bar", stack: "e", data: data.byExpiry.map((e) => -e.put), itemStyle: { color: alpha(T.down, 0.75) } },
       ],
     };
   }, [data]);
@@ -71,68 +81,65 @@ export default function OptionsPage() {
   const posGamma = (data?.totalGex ?? 0) >= 0;
 
   return (
-    <div className="space-y-4 fade-in">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {UNDERLYINGS.map((u) => (
-          <button key={u} onClick={() => setId(u)} className={clsx("rounded-lg px-3 py-1.5 text-[12px] font-semibold ring-1 ring-inset transition", u === id ? "bg-accent/15 text-fg ring-accent/40" : "bg-panel text-dim ring-line hover:text-fg")}>{u}</button>
-        ))}
-        <span className="ml-auto text-[11px] text-mute">Source CBOE · différé 15 min{data && ` · ${timeAgo(data.asOf)}`}</span>
+    <div className="desk">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-5 py-3">
+        <Segmented scroll value={id} onChange={setId} size="xs" options={UNDERLYINGS.map((u) => ({ value: u, label: u }))} />
+        <span className="text-[13px] text-mute">{data && `${data.source}, ${data.delay}, ${timeAgo(data.asOf)}`}</span>
       </div>
 
-      {error ? <ErrorState error={error} /> : !data || isLoading && !data ? (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">{Array.from({ length: 7 }).map((_, i) => <Skeleton key={i} className="h-20" />)}</div>
-      ) : (
+      {error && !data ? (
+        <div className="p-5"><ErrorState error={error} hint="La bourse américaine ne donne pas ses options pour l'instant. Le bitcoin et l'ether restent en direct." /><button onClick={() => setId("BTC")} className="btn-electric mt-3 px-3 py-1.5 text-[13px] font-medium">Voir le bitcoin</button></div>
+      ) : !data ? <div className="p-5"><Skeleton className="h-24" /></div> : (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
-            <Stat label={data.name} value={fmtNum(data.spot, 2)} sub={data.iv30 ? `IV 30 j : ${fmtNum(data.iv30, 1)} %` : "Prix du sous-jacent"} />
-            <Stat label="Put / Call (volume)" value={fmtNum(data.pcVolume, 2)} sub={`${fmtCompact(data.putVolume)} puts · ${fmtCompact(data.callVolume)} calls`} tone={data.pcVolume > 1 ? "text-down" : "text-up"} />
-            <Stat label="Put / Call (OI)" value={fmtNum(data.pcOI, 2)} sub="Positions ouvertes" tone={data.pcOI > 1.2 ? "text-down" : data.pcOI < 0.8 ? "text-up" : ""} />
-            <Stat label="Exposition gamma" value={money(data.totalGex)} sub={posGamma ? "Gamma positif : marché amorti" : "Gamma négatif : mouvements amplifiés"} tone={posGamma ? "text-up" : "text-down"} />
-            <Stat label="Gamma flip" value={data.gammaFlip ? fmtNum(data.gammaFlip, 0) : "—"} sub="Bascule du régime de volatilité" />
-            <Stat label="Murs call / put" value={`${data.callWall ?? "—"} / ${data.putWall ?? "—"}`} sub="Résistance / support options" />
-            <Stat label="Max pain" value={data.maxPain ? fmtNum(data.maxPain, data.maxPain < 50 ? 1 : 0) : "—"} sub={data.maxPainExpiry ? `Échéance ${new Date(data.maxPainExpiry).toLocaleDateString("fr-FR")}` : ""} />
+          <div className="desk lg:grid-cols-[minmax(0,1.3fr)_minmax(0,2fr)]">
+            <section className="px-5 py-5">
+              <p className="text-dim">{data.name}</p>
+              <p className="num text-[32px] font-semibold leading-tight">{fmtNum(data.spot, data.spot < 10000 ? 2 : 0)}</p>
+              <p className="mt-1 text-[15px]"><span className={clsx("font-semibold", posGamma ? "text-up" : "text-down")}>Gamma {posGamma ? "positif" : "négatif"} ({fmtMoney(data.totalGex)})</span> : {posGamma ? "les teneurs de marché amortissent les mouvements." : "les teneurs de marché amplifient les mouvements."}</p>
+            </section>
+            <section className="grid grid-cols-2 content-center gap-x-8 gap-y-4 px-5 py-5 md:grid-cols-3">
+              <Fact label="Puts pour un call, volume">{fmtNum(data.pcVolume, 2)}</Fact>
+              <Fact label="Puts pour un call, positions">{fmtNum(data.pcOI, 2)}</Fact>
+              <Fact label="Volatilité implicite 30 j">{data.iv30 ? `${fmtNum(data.iv30, 1)} %` : "n.d."}</Fact>
+              <Fact label="Bascule du gamma">{data.gammaFlip ? strike(Math.round(data.gammaFlip * 10) / 10) : "n.d."}</Fact>
+              <Fact label="Murs, puts et calls"><span className="whitespace-nowrap">{data.putWall ? strike(data.putWall) : "n.d."} <span className="font-normal text-mute">et</span> {data.callWall ? strike(data.callWall) : "n.d."}</span></Fact>
+              <Fact label={data.maxPainExpiry ? `Max pain, ${day(data.maxPainExpiry)}` : "Max pain"}>{data.maxPain ? strike(data.maxPain) : "n.d."}</Fact>
+            </section>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1fr_1.25fr]">
-            <Panel title="Exposition gamma par strike" subtitle="Positionnement estimé des teneurs de marché, en $ pour un mouvement de 1 %">
-              <EChart option={gexOpt} height={560} />
-            </Panel>
-            <div className="space-y-4">
-              <Panel title="Flux inhabituel" subtitle="Volume du jour supérieur aux positions ouvertes, ou prime > 1 M$" bodyClass="p-0"
+          <div className="desk xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+            <Panel title="Gamma par strike" subtitle="Exposition estimée des teneurs de marché, en dollars pour 1 % de mouvement" bodyClass="px-5 pb-4 pt-2 flex min-h-[600px]"><EChart option={gexOpt} height="auto" className="min-h-[600px]" /></Panel>
+            <div className="desk grid-rows-[1fr_auto]">
+              <Panel title="Flux inhabituel" subtitle="Volume du jour supérieur aux positions ouvertes, ou prime élevée" bodyClass="pt-1"
                 right={<Segmented value={filter} onChange={setFilter} size="xs" options={[{ value: "all", label: "Tout" }, { value: "C", label: "Calls" }, { value: "P", label: "Puts" }]} />}>
-                <div className="max-h-[380px] overflow-auto">
-                  <table className="w-full text-[11.5px]">
-                    <thead className="sticky top-0 bg-panel text-[10px] uppercase tracking-wider text-mute">
-                      <tr className="border-b border-line"><th className="px-4 py-2 text-left">Contrat</th><th className="px-2 text-right">Échéance</th><th className="px-2 text-right">Prime</th><th className="px-2 text-right">Vol / OI</th><th className="px-2 text-right">IV</th><th className="px-2 text-left">Côté</th><th className="px-4 text-left">Lecture</th></tr>
-                    </thead>
+                <div className="fade-b max-h-[400px] overflow-auto">
+                  <table className="data">
+                    <thead className="sticky top-0 z-[2] bg-panel text-left"><tr><th>Contrat</th><th className="text-right max-sm:hidden">Échéance</th><th className="text-right">Prime</th><th className="text-right max-sm:hidden">Volume</th><th className="text-right max-sm:hidden">Ouvertes</th><th className="max-sm:hidden">Côté</th><th className="max-sm:text-right">Lecture</th></tr></thead>
                     <tbody>
                       {flow.map((f) => (
-                        <tr key={f.contract} className="border-b border-line/50 hover:bg-panel-2">
-                          <td className="px-4 py-2"><span className={clsx("mr-2 rounded px-1.5 py-0.5 text-[10px] font-bold", f.type === "C" ? "bg-up/15 text-up" : "bg-down/15 text-down")}>{f.type === "C" ? "CALL" : "PUT"}</span><span className="num font-semibold">{fmtNum(f.strike, f.strike < 50 ? 1 : 0)}</span></td>
-                          <td className="num px-2 text-right text-dim">{new Date(f.expiry).toLocaleDateString("fr-FR", { day: "2-digit", month: "short" })} <span className="text-mute">({f.dte} j)</span></td>
-                          <td className="num px-2 text-right font-semibold">{money(f.premium)}</td>
-                          <td className={clsx("num px-2 text-right", f.ratio >= 3 ? "text-accent" : "text-dim")}>{fmtCompact(f.volume)} / {fmtCompact(f.oi)}</td>
-                          <td className="num px-2 text-right text-dim">{fmtNum(f.iv * 100, 0)}%</td>
-                          <td className="px-2 text-dim">{f.side}</td>
-                          <td className="px-4"><Badge tone={f.sentiment === "Haussier" ? "up" : f.sentiment === "Baissier" ? "down" : "neutral"}>{f.sentiment}</Badge></td>
+                        <tr key={f.contract} title={`Volatilité implicite ${fmtNum(f.iv * 100, 0)} %`}>
+                          <td className="whitespace-nowrap font-semibold">{f.type === "C" ? "Call" : "Put"} {strike(f.strike)}<span className="block text-[13px] font-normal text-mute sm:hidden">{day(f.expiry)}, {f.dte} j</span></td>
+                          <td className="whitespace-nowrap text-right text-dim max-sm:hidden">{day(f.expiry)}, {f.dte} j</td>
+                          <td className="whitespace-nowrap text-right font-semibold">{fmtMoney(f.premium)}<span className="block text-[13px] font-normal text-mute sm:hidden">volume {fmtCompact(f.volume)}</span></td>
+                          <td className="text-right max-sm:hidden">{fmtCompact(f.volume)}</td><td className="text-right text-dim max-sm:hidden">{fmtCompact(f.oi)}</td>
+                          <td className="text-dim max-sm:hidden">{f.side}</td>
+                          <td className="max-sm:text-right"><Badge tone={f.sentiment === "Haussier" ? "up" : f.sentiment === "Baissier" ? "down" : "neutral"}>{f.sentiment}</Badge></td>
                         </tr>
                       ))}
-                      {!flow.length && <tr><td colSpan={7} className="p-6 text-center text-xs text-mute">Pas de flux inhabituel pour l&apos;instant.</td></tr>}
+                      {!flow.length && <tr><td colSpan={7} className="text-dim">Pas de flux inhabituel pour l&apos;instant.</td></tr>}
                     </tbody>
                   </table>
                 </div>
+                <p className="px-5 py-3 text-[13px] text-mute">Achat ou vente : déduit de la place du dernier prix dans la fourchette. C&apos;est une estimation.</p>
               </Panel>
-              <div className="grid gap-4 md:grid-cols-[1.4fr_1fr]">
+              <div className="desk md:grid-cols-[1.4fr_1fr]">
                 <Panel title="Volume par échéance" subtitle="Calls au-dessus, puts en dessous"><EChart option={expOpt} height={190} /></Panel>
-                <Panel title="Primes du jour" subtitle="Montant échangé">
-                  <div className="space-y-3 pt-1">
-                    {[["Calls", data.callPremium, "bg-up"], ["Puts", data.putPremium, "bg-down"]].map(([l, v, c]) => (
-                      <div key={l as string}>
-                        <div className="mb-1 flex justify-between text-[11.5px]"><span className="text-dim">{l}</span><span className="num font-semibold">{money(v as number)}</span></div>
-                        <div className="h-2 rounded-full bg-panel-3"><div className={clsx("h-full rounded-full", c as string)} style={{ width: `${((v as number) / Math.max(1, data.callPremium + data.putPremium)) * 100}%` }} /></div>
-                      </div>
+                <Panel title="Primes échangées aujourd'hui">
+                  <div className="num flex h-full flex-col justify-between gap-3">
+                    <p className="text-[14px] leading-snug text-dim">{data.callPremium + data.putPremium > 0 ? <>Les {data.putPremium > data.callPremium ? "puts" : "calls"} pèsent <span className="font-semibold text-fg">{fmtNum((Math.max(data.putPremium, data.callPremium) / (data.callPremium + data.putPremium)) * 100, 0)}&nbsp;%</span> des primes, pour {fmtNum(((data.putPremium > data.callPremium ? data.putVolume : data.callVolume) / Math.max(1, data.putVolume + data.callVolume)) * 100, 0)}&nbsp;% des contrats.</> : "Pas encore d'échange aujourd'hui."}</p>
+                    {([["Calls", data.callPremium, "up"], ["Puts", data.putPremium, "down"]] as const).map(([l, v, c]) => (
+                      <div key={l}><p className="mb-1.5 flex justify-between"><span>{l}</span><span className="font-semibold">{fmtMoney(v)}</span></p><Bar value={v} max={Math.max(1, data.callPremium + data.putPremium)} tone={c} /></div>
                     ))}
-                    <p className="text-[10.5px] leading-relaxed text-mute">Le côté (achat/vente) est déduit du dernier prix par rapport à la fourchette : une estimation, pas un relevé d&apos;ordres.</p>
                   </div>
                 </Panel>
               </div>

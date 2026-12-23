@@ -49,8 +49,9 @@ export interface TrumpItem {
 export function analyze(text: string) {
   const themes = THEMES.filter((t) => t.keywords.test(text));
   let score = themes.reduce((s, t) => s + t.weight, 0);
-  if (URGENT.test(text)) score += 20;
-  if (/[A-Z]{6,}/.test(text)) score += 5; // posts en majuscules
+  // Le ton n'ajoute de l'impact que si le sujet touche un marché : une nomination n'est pas un titre de marché
+  if (themes.length && URGENT.test(text)) score += 20;
+  if (themes.length && /[A-Z]{6,}/.test(text)) score += 5; // posts en majuscules
   score = Math.min(100, score);
   const assets = new Map<string, 1 | -1>();
   for (const t of themes) for (const a of t.assets) if (!assets.has(a.id)) assets.set(a.id, a.dir);
@@ -67,6 +68,14 @@ const NEWS_QUERY =
   "https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=" +
   encodeURIComponent("Trump (tariff OR tariffs OR Fed OR Powell OR China OR oil OR bitcoin OR sanctions OR markets) when:3d");
 
+/** Texte utile d'un post : sans liens, mentions d'image, citations vides ni signature. */
+export const cleanPost = (s: string) => s
+  .replace(/https?:\/\/\s*\S+(\s+\S*\/\S*)*/g, " ")
+  .replace(/\bQuoted Donald J\. Trump\b/g, " ").replace(/\bView (image|video)\b/gi, " ")
+  .replace(/^\s*RT\s*(:|@ ?\w+)\s*/i, "")
+  .replace(/\s*(\bPresident\s+)?(DONALD J\. TRUMP|\bDJT\b)\s*$/, "")
+  .replace(/\s+/g, " ").replace(/[\s:]+$/, "").trim();
+
 function toItem(it: FeedItem, kind: TrumpItem["kind"], fallbackSource: string): TrumpItem {
   // Google News met la source à la fin du titre : "Titre - Reuters"
   let title = it.title;
@@ -75,12 +84,12 @@ function toItem(it: FeedItem, kind: TrumpItem["kind"], fallbackSource: string): 
     const m = title.match(/^(.*) - ([^-]+)$/);
     if (m) { title = m[1]; source = it.source || m[2].trim(); }
   }
-  const text = kind === "post" ? it.description || it.title : title;
-  const a = analyze(`${title} ${it.description}`);
+  const text = kind === "post" ? cleanPost(it.description || it.title) : title;
+  const a = analyze(kind === "post" ? text : `${title} ${it.description}`);
   return {
     id: `${kind}:${it.link || it.title}`,
     kind,
-    title: kind === "post" ? (text.length > 140 ? text.slice(0, 137) + "…" : text) : title,
+    title: kind === "post" ? (text.length > 220 ? text.slice(0, text.lastIndexOf(" ", 217)) + "…" : text) : title,
     text: kind === "post" ? text : it.description && it.description !== title ? it.description : "",
     link: it.link,
     date: it.date,
@@ -89,19 +98,23 @@ function toItem(it: FeedItem, kind: TrumpItem["kind"], fallbackSource: string): 
   };
 }
 
-export async function getTrumpFeed(): Promise<{ items: TrumpItem[]; errors: string[] }> {
+export async function getTrumpFeed(): Promise<{ items: TrumpItem[]; media: number; errors: string[] }> {
   return cached("trump:feed", 120, async () => {
     const errors: string[] = [];
     const [posts, news] = await Promise.all([
       fetchText(POSTS_FEED, 120).then(parseFeed).catch((e) => (errors.push(`Posts Truth Social : ${e.message}`), [] as FeedItem[])),
       fetchText(NEWS_QUERY, 300).then(parseFeed).catch((e) => (errors.push(`Actualités : ${e.message}`), [] as FeedItem[])),
     ]);
+    // Une image ou une vidéo sans texte n'apprend rien au marché : on les compte, on ne les liste pas
+    const all = posts.map((p) => toItem(p, "post", "Truth Social"));
+    const seen = new Set<string>();
+    const written = all.filter((p) => { const k = p.text.slice(0, 80).toLowerCase(); return p.text.length > 12 && !seen.has(k) && seen.add(k); });
     const items = [
-      ...posts.filter((p) => (p.description || p.title).length > 3).map((p) => toItem(p, "post", "Truth Social")),
+      ...written,
       ...news.slice(0, 60).map((n) => toItem(n, "news", "Google News")),
     ].sort((a, b) => b.date.localeCompare(a.date));
     if (!items.length && errors.length) throw new Error(errors.join(" · "));
-    return { items, errors };
+    return { items, media: all.length - written.length, errors };
   });
 }
 

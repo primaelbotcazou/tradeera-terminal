@@ -1,7 +1,9 @@
+import { cotTtl, since, weekly, YEARS_3 } from "@/lib/cotDates";
+import { fmtNum } from "../format";
 import { cached, fetchJson } from "../http";
 
-// Rapport COT "Legacy – Futures Only" publié par la CFTC chaque vendredi 15h30 (heure de New York),
-// positions arrêtées au mardi. API Socrata publique, sans clé.
+// Rapport COT "Legacy – Futures Only" de la CFTC, deux fois par semaine depuis le 16 décembre 2026
+// (rythme et calendrier dans lib/cotDates.ts). API Socrata publique, sans clé.
 // En plus du Legacy, les rapports détaillés publiés le même jour :
 //  - TFF (Traders in Financial Futures) pour devises, indices, taux, crypto : gérants d'actifs, fonds à levier, banques ;
 //  - Disaggregated pour les matières premières : gestion alternative (managed money), producteurs, swap dealers.
@@ -20,9 +22,9 @@ export const DETAIL_CATS: Record<ReportKind, { label: string; short: string; fie
     { label: "Autres déclarants", short: "Autres", fields: ["other_rept_positions_long", "other_rept_positions_short"] },
   ],
   DIS: [
-    { label: "Gestion alternative (managed money)", short: "Managed money", fields: ["m_money_positions_long_all", "m_money_positions_short_all"] },
+    { label: "Gestion alternative (managed money)", short: "Fonds", fields: ["m_money_positions_long_all", "m_money_positions_short_all"] },
     { label: "Producteurs et utilisateurs", short: "Producteurs", fields: ["prod_merc_positions_long", "prod_merc_positions_short"] },
-    { label: "Swap dealers (banques)", short: "Swap dealers", fields: ["swap_positions_long_all", "swap__positions_short_all"] },
+    { label: "Swap dealers (banques)", short: "Banques", fields: ["swap_positions_long_all", "swap__positions_short_all"] },
     { label: "Autres déclarants", short: "Autres", fields: ["other_rept_positions_long", "other_rept_positions_short"] },
   ],
 };
@@ -86,12 +88,14 @@ export interface CotDetailCat { label: string; name: string; long: number; short
 export interface CotSummary {
   market: CotMarket;
   latest: CotPoint;
-  weekChange: number; // variation hebdo du net spéculatif
+  prevDate: string | null; // rapport de comparaison, une semaine plus tôt
+  weekChange: number; // variation du net spéculatif depuis ce rapport
   cotIndex: number; // 0-100 : position du net spéculatif dans sa fourchette sur 3 ans
   cotIndex26: number; // idem sur 26 semaines
   commIndex: number; // COT index des commerciaux (3 ans)
   longPct: number; // % de positions longues chez les spéculateurs
-  signal: "Extrême long" | "Extrême short" | "Haussier" | "Baissier" | "Neutre";
+  /** Place des spéculateurs dans leur fourchette de trois ans : un constat, pas un sens de marché */
+  signal: "Extrême haut" | "Haut" | "Milieu" | "Bas" | "Extrême bas";
   alerts: CotAlert[]; // signaux remarquables de la semaine
   weekZ: number; // variation hebdo en écarts-types (sur 3 ans)
   report: ReportKind | null; // rapport détaillé disponible
@@ -107,12 +111,11 @@ export interface CotSummary {
 export interface CotAlert { kind: "extreme_long" | "extreme_short" | "divergence" | "flow" | "flip" | "funds" | "streak"; tone: "up" | "down" | "neutral"; text: string }
 
 const n = (s: string) => Number(s) || 0;
-const WEEKS_3Y = 156;
 
 async function fetchAll(): Promise<Map<string, CotPoint[]>> {
   const codes = COT_MARKETS.map((m) => `'${m.code}'`).join(",");
   // 5 ans d'historique pour les graphiques ; les indices COT restent calculés sur 3 ans
-  const since = new Date(Date.now() - 5.1 * 365 * 864e5).toISOString().slice(0, 10);
+  const from = new Date(Date.now() - 5.1 * 365 * 864e5).toISOString().slice(0, 10);
   const params = new URLSearchParams({
     $select: [
       "report_date_as_yyyy_mm_dd", "cftc_contract_market_code", "open_interest_all",
@@ -120,15 +123,15 @@ async function fetchAll(): Promise<Map<string, CotPoint[]>> {
       "comm_positions_long_all", "comm_positions_short_all",
       "nonrept_positions_long_all", "nonrept_positions_short_all",
     ].join(","),
-    $where: `cftc_contract_market_code in(${codes}) AND report_date_as_yyyy_mm_dd >= '${since}'`,
+    $where: `cftc_contract_market_code in(${codes}) AND report_date_as_yyyy_mm_dd >= '${from}'`,
     $order: "report_date_as_yyyy_mm_dd ASC",
     $limit: "20000",
   });
   const [rows, ...detailed] = await Promise.all([
-    fetchJson<Row[]>(`${ENDPOINT}?${params}`, 3600, 25000),
+    fetchJson<Row[]>(`${ENDPOINT}?${params}`, cotTtl(), 25000),
     // Les rapports détaillés sont un plus : s'ils échouent, le Legacy reste servi
-    fetchDetailed("TFF", since).catch(() => null),
-    fetchDetailed("DIS", since).catch(() => null),
+    fetchDetailed("TFF", from).catch(() => null),
+    fetchDetailed("DIS", from).catch(() => null),
   ]);
   const map = new Map<string, CotPoint[]>();
   for (const r of rows) {
@@ -155,16 +158,16 @@ async function fetchAll(): Promise<Map<string, CotPoint[]>> {
   return map;
 }
 
-async function fetchDetailed(kind: ReportKind, since: string): Promise<Map<string, Map<string, [number, number][]>>> {
+async function fetchDetailed(kind: ReportKind, from: string): Promise<Map<string, Map<string, [number, number][]>>> {
   const cats = DETAIL_CATS[kind];
   const codes = COT_MARKETS.filter((m) => reportOf(m) === kind).map((m) => `'${m.code}'`).join(",");
   const params = new URLSearchParams({
     $select: ["report_date_as_yyyy_mm_dd", "cftc_contract_market_code", ...cats.flatMap((c) => c.fields)].join(","),
-    $where: `cftc_contract_market_code in(${codes}) AND report_date_as_yyyy_mm_dd >= '${since}'`,
+    $where: `cftc_contract_market_code in(${codes}) AND report_date_as_yyyy_mm_dd >= '${from}'`,
     $order: "report_date_as_yyyy_mm_dd ASC",
     $limit: "20000",
   });
-  const rows = await fetchJson<Record<string, string>[]>(`${kind === "TFF" ? TFF : DIS}?${params}`, 3600, 25000);
+  const rows = await fetchJson<Record<string, string>[]>(`${kind === "TFF" ? TFF : DIS}?${params}`, cotTtl(), 25000);
   const out = new Map<string, Map<string, [number, number][]>>();
   for (const r of rows) {
     const byDate = out.get(r.cftc_contract_market_code) || new Map();
@@ -174,7 +177,7 @@ async function fetchDetailed(kind: ReportKind, since: string): Promise<Map<strin
   return out;
 }
 
-function rangeIndex(values: number[], v: number) {
+export function rangeIndex(values: number[], v: number) {
   const min = Math.min(...values), max = Math.max(...values);
   return max === min ? 50 : ((v - min) / (max - min)) * 100;
 }
@@ -182,18 +185,21 @@ function rangeIndex(values: number[], v: number) {
 export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | null {
   if (!history.length) return null;
   const latest = history.at(-1)!;
-  const prev = history.at(-2);
-  const h3 = history.slice(-WEEKS_3Y);
+  // Une semaine d'écart, même quand deux rapports sortent dans la semaine
+  const steps = weekly(history);
+  const prev = steps.at(-2);
+  const h3 = since(history, YEARS_3);
   const nets = h3.map((h) => h.specNet);
   const cotIndex = rangeIndex(nets, latest.specNet);
-  const cotIndex26 = rangeIndex(nets.slice(-26), latest.specNet);
+  const cotIndex26 = rangeIndex(since(history, 182).map((h) => h.specNet), latest.specNet);
   const commIndex = rangeIndex(h3.map((h) => h.commNet), latest.commNet);
   const longPct = (latest.specLong / Math.max(1, latest.specLong + latest.specShort)) * 100;
   const signal: CotSummary["signal"] =
-    cotIndex >= 90 ? "Extrême long" : cotIndex <= 10 ? "Extrême short" : cotIndex >= 60 ? "Haussier" : cotIndex <= 40 ? "Baissier" : "Neutre";
+    cotIndex >= 90 ? "Extrême haut" : cotIndex <= 10 ? "Extrême bas" : cotIndex >= 60 ? "Haut" : cotIndex <= 40 ? "Bas" : "Milieu";
   const weekChange = prev ? latest.specNet - prev.specNet : 0;
   // Variation hebdo rapportée à la volatilité habituelle des variations (écart-type sur 3 ans)
-  const diffs = nets.slice(1).map((v, i) => v - nets[i]);
+  const weekNets = since(steps, YEARS_3).map((h) => h.specNet);
+  const diffs = weekNets.slice(1).map((v, i) => v - weekNets[i]);
   const mean = diffs.reduce((a, b) => a + b, 0) / Math.max(1, diffs.length);
   const sd = Math.sqrt(diffs.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, diffs.length)) || 1;
   const weekZ = (weekChange - mean) / sd;
@@ -204,7 +210,7 @@ export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | 
   if ((cotIndex >= 80 && commIndex <= 20) || (cotIndex <= 20 && commIndex >= 80))
     alerts.push({ kind: "divergence", tone: commIndex >= 80 ? "up" : "down", text: `Commerciaux à contre-courant (index ${Math.round(commIndex)}) : signal de retournement ${commIndex >= 80 ? "haussier" : "baissier"} des couvertures` });
   if (Math.abs(weekZ) >= 2)
-    alerts.push({ kind: "flow", tone: weekChange > 0 ? "up" : "down", text: `Mouvement inhabituel : ${weekChange > 0 ? "achats nets" : "ventes nettes"} de ${Math.abs(weekChange).toLocaleString("fr-FR")} contrats (${weekZ > 0 ? "+" : ""}${weekZ.toFixed(1)} écarts-types)` });
+    alerts.push({ kind: "flow", tone: weekChange > 0 ? "up" : "down", text: `Mouvement inhabituel : ${weekChange > 0 ? "achats nets" : "ventes nettes"} de ${Math.round(Math.abs(weekChange)).toLocaleString("fr-FR")} contrats (${weekZ > 0 ? "+" : ""}${fmtNum(weekZ, 1)} écarts-types)` });
   if (prev && Math.sign(prev.specNet) !== Math.sign(latest.specNet) && latest.specNet !== 0)
     alerts.push({ kind: "flip", tone: latest.specNet > 0 ? "up" : "down", text: `Bascule : les spéculateurs passent net ${latest.specNet > 0 ? "acheteurs" : "vendeurs"}` });
 
@@ -213,7 +219,7 @@ export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | 
   const withCats = h3.filter((h) => h.cats);
   let detail: CotDetailCat[] | null = null;
   if (latest.cats && withCats.length >= 26) {
-    const prevCats = withCats.at(-2)?.cats;
+    const prevCats = weekly(withCats).at(-2)?.cats;
     detail = DETAIL_CATS[report].map((c, i) => {
       const [l, s] = latest.cats![i];
       const nets = withCats.map((h) => h.cats![i][0] - h.cats![i][1]);
@@ -225,11 +231,11 @@ export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | 
     });
     const f = detail[0];
     if (f.index >= 95 || f.index <= 5)
-      alerts.push({ kind: "funds", tone: f.index >= 95 ? "up" : "down", text: `${f.name} au ${f.index >= 95 ? "plus long" : "plus court"} de leurs 3 ans (index ${Math.round(f.index)}, net ${f.net > 0 ? "+" : ""}${f.net.toLocaleString("fr-FR")} contrats)` });
+      alerts.push({ kind: "funds", tone: f.index >= 95 ? "up" : "down", text: `${f.name} au ${f.index >= 95 ? "plus long" : "plus court"} de leurs 3 ans (index ${Math.round(f.index)}, net ${f.net > 0 ? "+" : ""}${fmtNum(f.net, 0)} contrats)` });
   }
 
   // Série de semaines dans le même sens : fonds du rapport détaillé si disponible, sinon spéculateurs Legacy
-  const main = history.map((h) => (detail && h.cats ? h.cats[0][0] - h.cats[0][1] : h.specNet));
+  const main = steps.map((h) => (detail && h.cats ? h.cats[0][0] - h.cats[0][1] : h.specNet));
   let streak = 0;
   for (let i = main.length - 1; i > 0; i--) {
     const d = Math.sign(main[i] - main[i - 1]);
@@ -242,7 +248,7 @@ export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | 
 
   return {
     streak, oiChange,
-    market, latest, weekChange, cotIndex, cotIndex26, commIndex, longPct, signal, alerts, weekZ,
+    market, latest, prevDate: prev?.date ?? null, weekChange, cotIndex, cotIndex26, commIndex, longPct, signal, alerts, weekZ,
     report: detail ? report : null, detail,
     fundIndex: detail?.[0].index ?? null, fundNet: detail?.[0].net ?? null, fundChange: detail?.[0].change ?? null,
     history,
@@ -250,7 +256,7 @@ export function summarize(market: CotMarket, history: CotPoint[]): CotSummary | 
 }
 
 export async function getCot(): Promise<CotSummary[]> {
-  return cached("cot:all", 3600, async () => {
+  return cached("cot:all", cotTtl(), async () => {
     const map = await fetchAll();
     return COT_MARKETS.map((m) => summarize(m, map.get(m.code) || [])).filter(Boolean) as CotSummary[];
   });

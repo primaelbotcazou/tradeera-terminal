@@ -32,64 +32,43 @@ export default function CopierPage() {
     }
   };
 
+  const field = "mt-1 block w-full rounded-md bg-panel-2 px-3 py-2 text-[15px] text-fg placeholder:text-mute";
   return (
-    <div className="grid gap-4 fade-in xl:grid-cols-[1.3fr_1fr]">
-      <div className="space-y-4">
-        <Panel title="Olin Trade Copier" subtitle="Copie de trades MetaTrader 5 entre un compte maître et des comptes clients, protégée par licence"
-          right={status ? <Badge tone={status.configured ? "up" : "gold"}>{status.configured ? "Serveur actif" : "Base à connecter"}</Badge> : null}>
-          <div className="relative overflow-hidden rounded-xl border border-line bg-panel-2 p-5">
-            <div className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-electric/30 blur-3xl" />
-            <div className="relative grid grid-cols-[1fr_auto_1fr] items-center gap-4 text-center">
-              <div className="rounded-xl border border-electric-2/50 bg-electric/20 p-4"><p className="font-display text-xl">Compte maître</p><p className="text-[11px] text-dim">OlinCopierMaster</p></div>
-              <div className="flex flex-col items-center gap-1 text-accent"><span className="font-display text-sm">Olin Terminal</span><span className="text-2xl">⇄</span><span className="text-[10.5px] text-mute">licence + photo des positions</span></div>
-              <div className="space-y-2">
-                {["Client A", "Client B", "Client C"].map((c) => <div key={c} className="rounded-lg border border-line-2 bg-panel-3 px-3 py-1.5 text-[12px]">{c} <span className="text-mute">· OlinCopierSlave</span></div>)}
-              </div>
-            </div>
+    <div className="desk xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+      <Panel title="Copier un compte MetaTrader 5 sur d'autres" subtitle="Un compte maître émet, les comptes suiveurs reproduisent. Chaque client a sa licence."
+        right={status ? <Badge tone={status.configured ? "up" : "gold"}>{status.configured ? "Serveur actif" : "Base à connecter"}</Badge> : null}>
+        <ol className="max-w-[70ch]">
+          {STEPS.map((x, i) => (
+            <li key={x.t} className="grid grid-cols-[2rem_1fr] border-t border-line py-4 first:border-0">
+              <span className="num text-[18px] font-semibold text-accent">{i + 1}</span>
+              <div><p className="text-[16px] font-semibold">{x.t}</p><p className="mt-0.5 leading-relaxed text-dim">{x.d}</p></div>
+            </li>
+          ))}
+        </ol>
+        <h3 className="mt-4 border-t border-line pt-5 text-[16px] font-semibold">Fichiers à installer</h3>
+        <p className="text-[13px] text-mute">Code source MQL5, à compiler dans MetaEditor.</p>
+        {[["OlinCopierMaster.mq5", "Compte qui émet les trades"], ["OlinCopierSlave.mq5", "Comptes qui copient"]].map(([f, d]) => (
+          <div key={f} className="flex items-center justify-between gap-4 border-t border-line py-3 first-of-type:mt-3">
+            <div><p className="font-medium">{f}</p><p className="text-[13px] text-mute">{d}</p></div>
+            <a href={`${base}/${f}`} download className="btn-electric px-4 py-2 font-medium">Télécharger</a>
           </div>
-          <ol className="mt-4 space-y-3">
-            {STEPS.map((s, i) => (
-              <li key={s.t} className="flex gap-3">
-                <span className="btn-electric grid h-6 w-6 shrink-0 place-items-center text-[12px] font-bold">{i + 1}</span>
-                <div><p className="text-[13px] font-semibold">{s.t}</p><p className="text-[12px] leading-relaxed text-dim">{s.d}</p></div>
-              </li>
-            ))}
-          </ol>
-        </Panel>
-        <Panel title="Télécharger les EA" subtitle="MetaTrader 5 · code source MQL5 à compiler dans MetaEditor">
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[["OlinCopierMaster.mq5", "Compte qui émet les trades"], ["OlinCopierSlave.mq5", "Comptes qui copient"]].map(([f, d]) => (
-              <a key={f} href={`${base}/${f}`} download className="group flex items-center justify-between rounded-xl border border-line bg-panel-2 p-4 transition hover:border-electric-2/60">
-                <div><p className="text-[13px] font-semibold">{f}</p><p className="text-[11px] text-mute">{d}</p></div>
-                <span className="btn-electric px-3 py-1.5 text-[12px] font-semibold">Télécharger</span>
-              </a>
-            ))}
-          </div>
-        </Panel>
-      </div>
-      <div className="space-y-4">
-        <Panel title="Vérifier une licence" subtitle="Même contrôle que celui fait par les EA au démarrage">
-          <div className="space-y-3">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-mute">Clé de licence
-              <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="OLIN-XXXX-XXXX" className="mt-1 w-full rounded-lg border border-line bg-panel-2 px-3 py-2 text-[13px] text-fg outline-none focus:border-electric-2" />
-            </label>
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-mute">Numéro de compte MT5
-              <input value={account} onChange={(e) => setAccount(e.target.value)} placeholder="12345678" className="mt-1 w-full rounded-lg border border-line bg-panel-2 px-3 py-2 text-[13px] text-fg outline-none focus:border-electric-2" />
-            </label>
-            <button onClick={verify} disabled={busy || !key || !account} className="btn-electric w-full py-2 text-[13px] font-semibold disabled:opacity-40">{busy ? "Vérification…" : "Vérifier"}</button>
-            {res && (
-              <div className={clsx("rounded-lg border p-3 text-[12px] fade-in", res.ok ? "border-up/30 bg-up/10 text-up" : "border-down/30 bg-down/10 text-down")}>
-                {res.ok ? <>Licence valide{res.expiresAt ? ` jusqu'au ${new Date(res.expiresAt).toLocaleDateString("fr-FR")}` : " (sans expiration)"} · {res.accounts}/{res.maxAccounts} comptes</> : res.reason}
-              </div>
-            )}
+        ))}
+      </Panel>
+      <div className="desk content-stretch">
+        <Panel title="Vérifier une licence" subtitle="Le même contrôle que les EA au démarrage">
+          <div className="space-y-4">
+            <label className="block text-dim">Clé de licence<input value={key} onChange={(e) => setKey(e.target.value)} placeholder="OLIN-XXXX-XXXX" className={field} /></label>
+            <label className="block text-dim">Numéro de compte MT5<input value={account} onChange={(e) => setAccount(e.target.value)} placeholder="12345678" className={field} /></label>
+            <button onClick={verify} disabled={busy || !key || !account} className="btn-electric px-5 py-2 font-medium disabled:opacity-40">{busy ? "Vérification…" : "Vérifier"}</button>
+            {res && <p className={clsx("font-medium", res.ok ? "text-up" : "text-down")}>{res.ok ? <>Licence valide{res.expiresAt ? ` jusqu'au ${new Date(res.expiresAt).toLocaleDateString("fr-FR")}` : ", sans expiration"}, {res.accounts} comptes sur {res.maxAccounts}</> : res.reason}</p>}
           </div>
         </Panel>
         <Panel title="Mise en service" subtitle="À faire une fois">
-          <ul className="space-y-2 text-[12px] leading-relaxed text-dim">
-            <li>• Exécuter <code className="text-accent">supabase/schema.sql</code> dans le projet Supabase.</li>
-            <li>• Ajouter <code className="text-accent">SUPABASE_URL</code> et <code className="text-accent">SUPABASE_SERVICE_ROLE_KEY</code> dans Vercel.</li>
-            <li>• Créer les licences et les canaux (ou les importer depuis le Trade Manager Olinvest).</li>
-            <li>• Paiement Stripe → création automatique de licence : prochaine étape.</li>
+          <ul className="list-disc space-y-2 pl-4 leading-relaxed text-dim marker:text-mute">
+            <li>Exécuter <code className="text-fg">supabase/schema.sql</code> dans le projet Supabase.</li>
+            <li>Ajouter <code className="text-fg">SUPABASE_URL</code> et <code className="text-fg">SUPABASE_SERVICE_ROLE_KEY</code> dans Vercel.</li>
+            <li>Créer les licences et les canaux, ou les importer depuis le Trade Manager Olinvest.</li>
+            <li>Prochaine étape : un paiement Stripe crée la licence.</li>
           </ul>
         </Panel>
       </div>

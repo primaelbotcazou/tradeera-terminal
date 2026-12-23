@@ -70,9 +70,9 @@ export function enrichAgenda(rows: AgendaRaw[]): AgendaEvent[] {
   }).sort((a, b) => (a.date === b.date ? (a.at ?? 0) - (b.at ?? 0) : a.date.localeCompare(b.date)));
 }
 
-/** Date du jour à New York (YYYY-MM-DD) : l'agenda est publié en heure de New York. */
-export function nyToday(now = new Date()) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(now);
+/** Date (AAAA-MM-JJ) d'un instant dans un fuseau : une apparition de 22 h à New York tombe le lendemain à Paris. */
+export function dateIn(tz: string, ms = Date.now()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(ms);
 }
 
 // --- Risque du jour ------------------------------------------------------------------------
@@ -82,9 +82,9 @@ export interface DayRisk { score: number; level: "Faible" | "Moyen" | "Élevé";
 
 const MARKET_WORDS = /\b(tariff|tariffs|china|chinese|fed|powell|trade|rates?)\b/i;
 
-/** Score de risque « titres » du jour, transparent : points par type d'événement et par titre à fort impact. */
-export function dayRisk(agenda: AgendaEvent[], feed: FeedRaw[], day = nyToday()): DayRisk {
-  const today = agenda.filter((e) => e.date === day);
+/** Risque de titres pour les prochaines 24 h, transparent : points par apparition prévue et par titre à fort impact récent. */
+export function dayRisk(agenda: AgendaEvent[], feed: FeedRaw[]): DayRisk {
+  const now = Date.now(), today = agenda.filter((e) => e.at != null && e.at > now && e.at < now + 24 * 3600e3);
   const parts: RiskPart[] = [];
   const add = (label: string, n: number, each: number, cap: number) => { if (n > 0) parts.push({ label: `${label} × ${n}`, points: Math.min(cap, n * each) }); };
   add("Apparitions filmées", today.filter((e) => e.filmed).length, 12, 36);
@@ -121,7 +121,7 @@ export function marketRead(it: FeedRaw): MarketRead {
 
 // --- Doublons -------------------------------------------------------------------------------
 
-const STOP = new Set("the a an of to in on for and or with at by from as is are be after over says said trump trump's president us u.s. new amid".split(" "));
+const STOP = new Set("the a an of to in on for and or with at by from as is are be after over says said trump trump's president us u.s. new amid percent pct announces announced imposes imposed sets set used".split(" "));
 const tokens = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)));
 
 export interface FeedGroup { main: FeedRaw; repeats: FeedRaw[] }
@@ -136,7 +136,7 @@ export function groupDuplicates(items: FeedRaw[]): FeedGroup[] {
       if (g.main.kind !== "news" || Math.abs(g.t - t) > 48 * 3600e3) return false;
       let inter = 0;
       for (const w of tk) if (g.tk.has(w)) inter++;
-      return inter / Math.min(tk.size, g.tk.size) >= 0.6;
+      return inter >= 3 && inter / Math.min(tk.size, g.tk.size) >= 0.5;
     }) : undefined;
     if (g) g.repeats.push(it);
     else groups.push({ main: it, repeats: [], tk, t });
@@ -148,11 +148,4 @@ export function groupDuplicates(items: FeedRaw[]): FeedGroup[] {
 
 export function fmtClock(ms: number, tz: "Europe/Paris" | "America/New_York") {
   return new Date(ms).toLocaleTimeString("fr-FR", { timeZone: tz, hour: "2-digit", minute: "2-digit" });
-}
-
-export function untilLabel(ms: number) {
-  const s = Math.round((ms - Date.now()) / 1000);
-  if (s <= 0) return "en cours ou passé";
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-  return h ? `dans ${h} h ${String(m).padStart(2, "0")}` : `dans ${m} min`;
 }

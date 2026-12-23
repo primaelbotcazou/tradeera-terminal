@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   try {
     const q = await getQuotes(ids.map((id) => BY_ID[id].yahoo));
     const out = ids.flatMap((id) => { const x = q[BY_ID[id].yahoo]; return x ? [{ ...x, id, name: BY_ID[id].name, digits: BY_ID[id].digits }] : []; });
-    return json(out, 15);
+    return json(out, 4);
   } catch (e) {
     return jsonError(e);
   }

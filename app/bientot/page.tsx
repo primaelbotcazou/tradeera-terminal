@@ -4,28 +4,18 @@ export const metadata = { title: "Olin Terminal" };
 
 export default function Bientot() {
   return (
-    <div className="mx-auto max-w-4xl space-y-6 py-4">
-      <section className="panel halo halo-electric px-6 py-8 text-center sm:px-10">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-accent">Olinvest</p>
-        <h1 className="font-display mt-2 text-4xl text-white sm:text-5xl">Olin Terminal</h1>
-        <p className="mx-auto mt-3 max-w-xl text-[14px] leading-relaxed text-dim">
-          Le terminal macro et positionnement d&apos;Olinvest est en cours de construction. Les modules s&apos;ouvrent au fil des points d&apos;avancement, pour une livraison complète le 15 janvier.
-        </p>
+    <div className="grid lg:min-h-[calc(100dvh-56px)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+      <section className="flex flex-col justify-end bg-electric px-6 py-10 text-white lg:px-10 lg:py-12">
+        <h2 className="font-display text-[64px] leading-[.92] sm:text-[84px]">Ce module arrive</h2>
+        <p className="mt-5 max-w-[42ch] text-[17px] leading-relaxed">Les modules du terminal s&apos;ouvrent au fil des points d&apos;avancement, pour une livraison complète le 15 janvier.</p>
       </section>
-      <ol className="relative space-y-4 border-l border-line-2 pl-6">
-        {ROADMAP.map((s, i) => (
-          <li key={s.date} className="relative">
-            <span className="absolute -left-[31px] top-4 grid h-4 w-4 place-items-center rounded-full border border-electric-2 bg-bg">
-              <span className="h-1.5 w-1.5 rounded-full bg-electric-2" />
-            </span>
-            <div className="panel px-5 py-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="font-display text-[19px] text-fg">{s.title}</h2>
-                <span className="num text-[12px] text-gold">{i === ROADMAP.length - 1 ? "Livraison" : "Point"} · {s.date}</span>
-              </div>
-              <ul className="mt-2 grid gap-1 text-[13px] text-dim sm:grid-cols-2">
-                {s.modules.map((m) => <li key={m} className="flex gap-2"><span className="text-accent">›</span>{m}</li>)}
-              </ul>
+      <ol className="px-6 py-6 lg:px-10 lg:py-10">
+        {ROADMAP.map((s) => (
+          <li key={s.date} className="grid gap-x-8 border-t border-line py-5 first:border-0 sm:grid-cols-[7rem_1fr]">
+            <p className="num text-[19px] font-semibold">{s.date}</p>
+            <div>
+              <p className="text-[19px] font-semibold">{s.title}</p>
+              <p className="mt-1 leading-relaxed text-dim">{s.modules.join(", ")}.</p>
             </div>
           </li>
         ))}
