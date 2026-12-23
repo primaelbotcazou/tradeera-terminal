@@ -58,6 +58,8 @@ export interface Seasonality {
   path: { day: number; avg: number }[]; // trajectoire moyenne cumulée (en %) selon le jour de l'année
   current: { day: number; value: number }[]; // trajectoire de l'année en cours
   yearly: { year: number; ret: number }[];
+  /** Années complètes que la source garde en mémoire pour cet actif */
+  available: number;
 }
 
 const dayOfYear = (t: number) => {
@@ -123,6 +125,7 @@ export async function getSeasonality(id: string, nYears = 15): Promise<Seasonali
     for (let d = 1; d <= 366; d++) if (counts[d]) path.push({ day: d, avg: sums[d] / counts[d] });
     const cur = byYear.get(thisYear) || [];
     const current = cur.map((c) => ({ day: dayOfYear(c.time), value: pct(c.close, cur[0].open) }));
-    return { id, name: ins.name, years, monthly, path, current, yearly };
+    const available = new Set(s.candles.map((c) => new Date(c.time * 1000).getUTCFullYear()).filter((y) => y < thisYear)).size;
+    return { id, name: ins.name, years, monthly, path, current, yearly, available };
   });
 }

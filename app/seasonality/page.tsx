@@ -11,7 +11,7 @@ import { useMounted } from "@/lib/useMounted";
 import { MONTHS, fmtPct, fmtNum, tone, heatColor } from "@/lib/format";
 
 interface Season {
-  id: string; name: string; years: number[];
+  id: string; name: string; years: number[]; available?: number;
   monthly: { month: number; avg: number; median: number; winRate: number; best: number; worst: number }[];
   path: { day: number; avg: number }[]; current: { day: number; value: number }[]; yearly: { year: number; ret: number }[];
 }
@@ -22,8 +22,11 @@ const dayLabel = (d: number) => { const dt = new Date(Date.UTC(2023, 0, d)); ret
 
 export default function SeasonalityPage() {
   const [asset, setAsset] = useAsset();
-  const [years, setYears] = useState<"5" | "10" | "15" | "20">("15");
+  const [years, setYears] = useState("15");
   const { data, error, isLoading } = useApi<Season>(`/api/seasonality?id=${asset}&years=${years}`, 3600);
+  // Seulement les durées que la source couvre vraiment pour cet actif
+  const most = Math.min(20, data?.available || 20);
+  const spans = [5, 10, 15].filter((v) => v < most).concat(most).map((v) => ({ value: String(v), label: `${v} ans` }));
   // Une année à +40 % écrase la moyenne : on l'ajoute à la demande
   const [compare, setCompare] = useState(false);
   const mounted = useMounted();
@@ -74,7 +77,7 @@ export default function SeasonalityPage() {
       <div className="desk lg:grid-cols-[auto_1fr_1fr]">
         <section className="flex flex-col justify-between gap-2 px-5 py-4 lg:w-80">
           <AssetPicker value={asset} onChange={setAsset} large />
-          <div><Segmented value={years} onChange={setYears} size="xs" options={[{ value: "5", label: "5 ans" }, { value: "10", label: "10 ans" }, { value: "15", label: "15 ans" }, { value: "20", label: "20 ans" }]} /></div>
+          <div><Segmented value={spans.some((x) => x.value === years) ? years : spans.at(-1)!.value} onChange={setYears} size="xs" options={spans} /></div>
         </section>
         {months.map(({ i, t, x }) => (
           <section key={t} className="px-5 py-4">
