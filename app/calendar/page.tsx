@@ -85,7 +85,7 @@ export default function CalendarPage() {
         )}
       </section>
       <aside className="px-5 py-5">
-        <div className="xl:sticky xl:top-28">
+        <div className="xl:sticky xl:top-20">
           {next ? (
             <>
               <p className="text-[13px] text-mute">Prochaine publication</p>

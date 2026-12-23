@@ -6,9 +6,11 @@ import { Panel, Segmented, Badge, Skeleton, ErrorState, Meter, Fact, CenterBar }
 import { releaseEvent, type ChartEvent } from "@/lib/chartEvents";
 import PriceChart, { type Candle } from "@/components/charts/PriceChart";
 import AssetPicker from "@/components/widgets/AssetPicker";
+import ReactionStrip from "@/components/widgets/ReactionStrip";
 import MacroWorld from "@/components/widgets/MacroWorld";
 import { BY_ID } from "@/lib/instruments";
 import { useEdition } from "@/lib/useEdition";
+import { useAsset } from "@/lib/useAsset";
 import { fmtNum, fmtPct, tone, countdown } from "@/lib/format";
 
 type Kind = "CPI" | "NFP" | "UNRATE" | "PCE" | "GDP" | "FED";
@@ -34,7 +36,7 @@ export default function MacroPage() {
   const [view, setView] = useState<"world" | "us">("us");
   return (
     <div>
-      <div className="border-b border-line px-3">
+      <div className="pb-3">
         <Segmented value={view} onChange={setView} options={[{ value: "us", label: "Publications US et prix" }, { value: "world", label: "Comparaison des pays" }]} />
       </div>
       {view === "world" ? <MacroWorld /> : <MacroUS />}
@@ -44,10 +46,10 @@ export default function MacroPage() {
 
 function MacroUS() {
   const full = useEdition() === "full";
-  const [asset, setAssetState] = useState("XAUUSD");
+  const [asset, setShared] = useAsset();
   // Actif dans l'adresse (?a=EURUSD) : lien partageable
-  useEffect(() => { const a = new URLSearchParams(window.location.search).get("a"); if (a && BY_ID[a]) setAssetState(a); }, []);
-  const setAsset = (a: string) => { setAssetState(a); const u = new URL(window.location.href); u.searchParams.set("a", a); window.history.replaceState(null, "", u); };
+  useEffect(() => { const a = new URLSearchParams(window.location.search).get("a"); if (a) setShared(a); }, [setShared]);
+  const setAsset = (a: string) => { setShared(a); const u = new URL(window.location.href); u.searchParams.set("a", a); window.history.replaceState(null, "", u); };
   const [active, setActive] = useState<Set<Kind>>(new Set(["CPI", "NFP", "FED", "PCE", "GDP"]));
   const [selected, setSelected] = useState<Release | null>(null);
   const ins = BY_ID[asset];
@@ -91,6 +93,7 @@ function MacroUS() {
         next: (cal || []).filter((e) => e.currency === "USD" && NEXT_MATCH[k.kind].test(e.title) && new Date(e.date).getTime() > Date.now()).sort((a, b) => a.date.localeCompare(b.date))[0] || null, label: macro?.releases.find((r) => r.kind === k.kind)?.label || k.short, n: rs.length,
         absMove: rs.length ? rs.reduce((a, y) => a + Math.abs(y.re.day), 0) / rs.length : null,
         hawk: side("hawkish"), dove: side("dovish"),
+        points: rs.map(({ r, re }) => ({ id: `${r.kind}|${r.date}`, date: r.date, display: r.display, pct: re.day, side: r.tone })),
       };
     }).filter((x) => x.n > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -160,28 +163,13 @@ function MacroUS() {
       </div>
 
       <div className="desk xl:grid-cols-[minmax(0,1fr)_320px]">
-        <Panel title={`${ins.name} : réaction aux publications`} subtitle={`Variation le jour de la publication, sur 2 ans.${avgDay ? ` Une journée ordinaire bouge de ${fmtNum(avgDay, 2)} %.` : ""}`} bodyClass="overflow-x-auto pt-1">
+        <Panel title={`${ins.name} : réaction aux publications`} subtitle={`Un point par publication, sur 2 ans, placé selon la variation du jour.${avgDay ? ` Bande grise : une journée ordinaire (${fmtNum(avgDay, 2)} %).` : ""}`} bodyClass="">
           {!stats.length ? <Skeleton className="m-5 h-32" /> : (
-            <table className="data">
-              <thead className="text-left"><tr>
-                <th>Indicateur</th><th className="text-right">Amplitude</th><th className="hidden text-right sm:table-cell" title="Comparée à une journée ordinaire">Contre un jour ordinaire</th>
-                <th className="text-right"><span className="hidden sm:inline">Chiffre pro</span><span className="sm:hidden">Pro</span>-dollar</th><th className="text-right"><span className="hidden sm:inline">Chiffre anti</span><span className="sm:hidden">Anti</span>-dollar</th><th className="hidden text-right sm:table-cell">Prochaine</th>
-              </tr></thead>
-              <tbody>
-                {stats.map((x) => (
-                  <tr key={x.kind}>
-                    <td title={`${x.n} publications`}>{x.label}</td>
-                    <td className="text-right font-semibold">{x.absMove == null ? "" : `${fmtNum(x.absMove, 2)} %`}</td>
-                    <td className={clsx("hidden text-right sm:table-cell", avgDay && x.absMove && x.absMove > avgDay * 1.2 ? "font-semibold text-gold" : "text-dim")}>{avgDay && x.absMove ? `×${fmtNum(x.absMove / avgDay, 1)}` : ""}</td>
-                    <td className={clsx("text-right", tone(x.hawk.avg))} title={x.hawk.n ? `${x.hawk.n} fois, dont ${Math.round(x.hawk.up ?? 0)} % en hausse` : undefined}>{x.hawk.n ? fmtPct(x.hawk.avg) : ""}</td>
-                    <td className={clsx("text-right", tone(x.dove.avg))} title={x.dove.n ? `${x.dove.n} fois, dont ${Math.round(x.dove.up ?? 0)} % en hausse` : undefined}>{x.dove.n ? fmtPct(x.dove.avg) : ""}</td>
-                    <td className="hidden whitespace-nowrap text-right text-dim sm:table-cell" title={x.next ? `${x.next.title}, prévu ${x.next.forecast || "?"}, précédent ${x.next.previous || "?"}` : "Au-delà des deux semaines du calendrier"}>
-                      {x.next ? new Date(x.next.date).toLocaleString("fr-FR", { weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <ReactionStrip rows={stats.map((x) => ({
+              kind: x.kind, label: x.label, amplitude: x.absMove, hawk: x.hawk.avg, dove: x.dove.avg, points: x.points,
+              next: x.next ? `le ${new Date(x.next.date).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : undefined,
+            }))} ordinary={avgDay} selected={selected ? `${selected.kind}|${selected.date}` : null}
+              onSelect={(id) => setSelected(macro?.releases.find((r) => `${r.kind}|${r.date}` === id) || null)} />
           )}
           <p className="px-5 py-3 text-[13px] text-mute">Pro-dollar : inflation, emploi ou croissance au-dessus du chiffre précédent, chômage en baisse, hausse de taux. Les moyennes passées ne garantissent rien pour la suite.</p>
         </Panel>
@@ -201,7 +189,7 @@ function MacroUS() {
         <Panel title="Historique des publications" bodyClass="">
           <div className="max-h-[460px] overflow-auto">
             <table className="data">
-              <thead className="sticky top-0 bg-panel text-left"><tr><th>Date</th><th>Indicateur</th><th className="text-right">Publié</th><th className="hidden text-right sm:table-cell">Précédent</th><th>Lecture</th><th className="text-right">{ins.name}, ce jour-là</th><th className="text-right">5 séances</th></tr></thead>
+              <thead className="sticky top-0 z-[2] bg-panel text-left"><tr><th>Date</th><th>Indicateur</th><th className="text-right">Publié</th><th className="hidden text-right sm:table-cell">Précédent</th><th>Lecture</th><th className="text-right">{ins.name}, ce jour-là</th><th className="text-right">5 séances</th></tr></thead>
               <tbody>
                 {table.map((r) => { const x = reaction(r); return (
                   <tr key={r.kind + r.date} onClick={() => setSelected(r)} className={clsx("cursor-pointer", selected === r ? "bg-electric/40" : "hover:bg-panel-2")}>

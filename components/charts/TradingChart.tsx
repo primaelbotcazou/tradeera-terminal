@@ -5,10 +5,11 @@ import { useApi } from "@/lib/useApi";
 import { useRealtime, type RealtimeState } from "@/lib/useRealtime";
 import { BY_ID } from "@/lib/instruments";
 import { fmtNum, fmtPct } from "@/lib/format";
-import { Segmented, Skeleton, ErrorState } from "@/components/ui";
+import { PulseDot, Rolling, Segmented, Skeleton, ErrorState } from "@/components/ui";
 import AssetPicker from "@/components/widgets/AssetPicker";
 import { useChartEvents, type ChartEvent, type Layers } from "@/lib/chartEvents";
 import { T } from "@/lib/theme";
+import { BubbleKey } from "./EventBubble";
 import PriceChart, { type Candle } from "./PriceChart";
 
 // Graphique complet : choix de l'actif, 9 unités de temps, moyennes mobiles, légende OHLC
@@ -100,9 +101,51 @@ function StreamInfo({ rt, history, fr }: { rt: RealtimeState; history?: string; 
 export function FreshDot({ label, tone }: { label: string; tone: "up" | "gold" | "down" | "neutral" }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] text-dim">
-      <span className={clsx("h-1.5 w-1.5 rounded-full", tone === "up" ? "bg-up" : tone === "gold" ? "bg-gold" : tone === "down" ? "bg-down" : "bg-mute")} />
+      <PulseDot still={tone !== "up"} className={tone === "up" ? "bg-up" : tone === "gold" ? "bg-gold" : tone === "down" ? "bg-down" : "bg-mute"} />
       {label}
     </span>
+  );
+}
+
+const VIEW_KEY = "olin-chart-view";
+interface View { sessions: boolean; levels: boolean }
+
+/** Menu déroulant, fermé au clic à l'extérieur ou avec Échap */
+export function Menu({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("pointerdown", out);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("pointerdown", out); window.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className={clsx("flex items-center gap-1.5 whitespace-nowrap py-1", open ? "text-fg" : "text-dim hover:text-fg")}>
+        {label}
+        <svg viewBox="0 0 12 12" width="11" height="11" className="text-mute" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m2.5 4.5 3.5 3.5 3.5-3.5" /></svg>
+      </button>
+      {open && <div className="absolute right-0 top-full z-30 mt-1.5 w-max min-w-48 float card-in px-4 py-2.5">{children}</div>}
+    </div>
+  );
+}
+
+/** Où se trouve le prix entre le plus bas et le plus haut du jour, et si la journée bouge plus que d'habitude */
+function DayRange({ price, day, digits }: { price: number; day: { low: number; high: number; ratio: number | null }; digits: number }) {
+  const low = Math.min(day.low, price), high = Math.max(day.high, price);
+  const at = high > low ? ((price - low) / (high - low)) * 100 : 50;
+  return (
+    <div className="num hidden items-center gap-2.5 text-[13px] text-dim min-[1360px]:flex" title={day.ratio ? `Amplitude du jour : ${fmtNum(day.ratio * 100, 0)} % de la moyenne des 14 dernières séances` : undefined}>
+      <span>{fmtNum(low, digits)}</span>
+      <span className="groove relative h-1.5 w-24">
+        <span className="absolute inset-0 rounded-full bg-linear-to-r from-down/70 via-white/10 to-up/70" />
+        <span className="knob absolute -inset-y-0.5 w-1.5 transition-all duration-500" style={{ left: `calc(${at}% - 3px)` }} />
+      </span>
+      <span>{fmtNum(high, digits)}</span>
+    </div>
   );
 }
 
@@ -110,10 +153,10 @@ const LAYERS: { id: keyof Layers; label: string }[] = [{ id: "eco", label: "Publ
 const LAYER_KEY = "olin-chart-layers";
 
 /** Case à cocher sous forme de texte, avec l'échantillon de couleur de la série */
-function Toggle({ on, onClick, color, children }: { on: boolean; onClick: () => void; color?: string; children: React.ReactNode }) {
+function Toggle({ on, onClick, color, bubble, children }: { on: boolean; onClick: () => void; color?: string; bubble?: ChartEvent["kind"]; children: React.ReactNode }) {
   return (
     <button onClick={onClick} aria-pressed={on} className={clsx("flex items-center gap-1.5 whitespace-nowrap py-1", on ? "text-fg" : "text-mute hover:text-dim")}>
-      {color ? <span className="h-0.5 w-3" style={{ background: on ? color : T.line2 }} />
+      {bubble ? <BubbleKey kind={bubble} off={!on} /> : color ? <span className="h-0.5 w-3" style={{ background: on ? color : T.line2 }} />
         : <span className={clsx("grid h-3.5 w-3.5 place-items-center rounded-xs border", on ? "border-electric-2 bg-electric-2" : "border-line-2")}>
           {on && <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#fff" strokeWidth="2"><path d="m2.5 6 2.5 2.5 4.5-5" /></svg>}
         </span>}
@@ -123,7 +166,7 @@ function Toggle({ on, onClick, color, children }: { on: boolean; onClick: () => 
 }
 
 export default function TradingChart({
-  asset, onAsset, tf: tfProp, onTf, events: ownEvents, selectedId, focusId, onEventClick, height = 460, favorites = FAVORITES, defaultMas = ["ema20", "ema50"], minimal = false,
+  asset, onAsset, tf: tfProp, onTf, events: ownEvents, selectedId, focusId, onEventClick, height = 460, favorites = FAVORITES, defaultMas = ["ema20", "ema50"], minimal = false, tools, compact = false,
 }: {
   asset: string;
   onAsset: (id: string) => void;
@@ -139,6 +182,10 @@ export default function TradingChart({
   defaultMas?: string[];
   /** Version épurée (client) : pas de volume ni de MME, seulement des SMA à ajouter */
   minimal?: boolean;
+  /** Boutons ajoutés à droite de la barre (disposition, plein écran) */
+  tools?: React.ReactNode;
+  /** Petit graphique d'une disposition à plusieurs : une seule ligne d'outils */
+  compact?: boolean;
 }) {
   const [tfState, setTfState] = useState<Timeframe>(tfProp ?? "15m");
   const tf = tfProp ?? tfState;
@@ -152,6 +199,23 @@ export default function TradingChart({
   const [layers, setLayers] = useState<Layers>({ eco: true, news: true, trump: true });
   useEffect(() => { try { const v = JSON.parse(localStorage.getItem(LAYER_KEY) || "null"); if (v) setLayers((l) => ({ ...l, ...v })); } catch {} }, []);
   const toggleLayer = (id: keyof Layers) => setLayers((l) => { const n = { ...l, [id]: !l[id] }; try { localStorage.setItem(LAYER_KEY, JSON.stringify(n)); } catch {} return n; });
+  const [view, setView] = useState<View>({ sessions: true, levels: true });
+  useEffect(() => { try { const v = JSON.parse(localStorage.getItem(VIEW_KEY) || "null"); if (v) setView((l) => ({ ...l, ...v })); } catch {} }, []);
+  const toggleView = (id: keyof View) => setView((l) => { const n = { ...l, [id]: !l[id] }; try { localStorage.setItem(VIEW_KEY, JSON.stringify(n)); } catch {} return n; });
+  // Bougies journalières : variation du jour, plus haut et plus bas, niveaux de la veille
+  const { data: dailyRaw } = useApi<{ id?: string; candles: Candle[] }>(`/api/candles?id=${asset}&interval=1d`, 60);
+  const { data: quotes } = useApi<{ id: string; price: number; change: number }[]>("/api/quotes", 15);
+  const day = useMemo(() => {
+    const d = dailyRaw?.id === asset ? dailyRaw.candles : [];
+    if (d.length < 16) return null;
+    const cur = d[d.length - 1], prev = d[d.length - 2];
+    const range = (c: Candle) => (c.high - c.low) / c.close;
+    const avg = d.slice(-15, -1).reduce((a, c) => a + range(c), 0) / 14;
+    return { low: cur.low, high: cur.high, prev, ratio: avg ? range(cur) / avg : null };
+  }, [dailyRaw, asset]);
+  const levels = useMemo(() => (view.levels && day && tfMin < 1440 ? [
+    { price: day.prev.high, label: "Haut veille" }, { price: day.prev.low, label: "Bas veille" }, { price: day.prev.close, label: "Clôture veille" },
+  ] : []), [view.levels, day, tfMin]);
   const allEvents = useChartEvents(asset, tfMin, layers);
   const events = ownEvents ?? allEvents;
   const { data: raw, error } = useApi<{ id?: string; interval?: string; candles: Candle[]; source?: string }>(`/api/candles?id=${asset}&interval=${tf}`, tfMin <= 5 ? 10 : tfMin < 1440 ? 30 : 120);
@@ -186,51 +250,94 @@ export default function TradingChart({
   const price = live?.price ?? last?.close;
   const dayChg = liveBar?.close ?? last?.close;
 
+  // Même référence que la liste de marchés quand l'actif y figure ; sinon la clôture journalière précédente
+  const quote = quotes?.find((q) => q.id === asset);
+  const ref = quote ? quote.price - quote.change : day?.prev.close;
+  const dayPct = price != null && ref ? (price / ref - 1) * 100 : null;
+
+  // Touches 1 à 9 : unité de temps
+  useEffect(() => {
+    if (compact) return;
+    const on = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)) return;
+      const t = TIMEFRAMES[Number(e.key) - 1];
+      if (t) setTf(t.id);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  });
+
+  const display = (
+    <Menu label="Affichage">
+      {tfMin < 1440 && <Toggle on={view.sessions} onClick={() => toggleView("sessions")}>Séances de Tokyo, Londres et New York</Toggle>}
+      {tfMin < 1440 && <Toggle on={view.levels} onClick={() => toggleView("levels")}>Niveaux de la veille</Toggle>}
+      {minimal ? (
+        <>
+          {smas.map((n, i) => (
+            <span key={i} className="flex items-center gap-1.5 whitespace-nowrap py-1">
+              <span className="h-0.5 w-3" style={{ background: SMA_COLORS[i % SMA_COLORS.length] }} />
+              <label>Moyenne <select value={n} onChange={(e) => setSmas((l) => l.map((x, j) => (j === i ? Number(e.target.value) : x)))} className="num bg-transparent text-fg">
+                {SMA_PERIODS.map((p) => <option key={p} value={p} className="bg-panel-2">{p}</option>)}
+              </select></label>
+              <button onClick={() => setSmas((l) => l.filter((_, j) => j !== i))} className="ml-auto text-mute hover:text-fg">Retirer</button>
+            </span>
+          ))}
+          {smas.length < 3 && (
+            <button onClick={() => setSmas((l) => [...l, SMA_PERIODS.find((p) => !l.includes(p) && p >= 20) ?? 20])} className="whitespace-nowrap py-1 text-accent hover:underline">Ajouter une moyenne mobile</button>
+          )}
+        </>
+      ) : MAS.map((m) => (
+        <Toggle key={m.id} color={m.color} on={mas.has(m.id)} onClick={() => setMas((s) => { const n = new Set(s); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}>{m.label}</Toggle>
+      ))}
+    </Menu>
+  );
+  const frames = compact ? TIMEFRAMES.filter((t) => ["5m", "15m", "60m", "4h", "1d"].includes(t.id)) : TIMEFRAMES;
+
   return (
     <div className="flex min-w-0 flex-col">
-      <div data-toolbar>
-      {/* Actif, prix, unité de temps */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-5 pt-3">
-        <AssetPicker value={asset} onChange={onAsset} large />
-        {price != null && dayChg != null && (
-          <span className={clsx("num text-[24px] font-semibold leading-none transition-colors duration-300", flash === "up" ? "text-up" : flash === "down" ? "text-down" : "text-fg")}>{fmtNum(price, digits)}</span>
-        )}
-        <StreamInfo rt={rt} history={data?.source} fr={fr} />
-        <div className="no-bar -mx-2 max-w-full overflow-x-auto sm:ml-auto">
-          <div className="w-max"><Segmented value={tf} onChange={setTf} size="xs" options={TIMEFRAMES.map((t) => ({ value: t.id, label: t.label }))} /></div>
-        </div>
-      </div>
-
-      {/* Marchés favoris, couches du graphique */}
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-5 pb-2 pt-1 text-[13px]">
-        <div className="no-bar flex max-w-full gap-4 overflow-x-auto">
-          {favorites.map((id) => (
-            <button key={id} onClick={() => onAsset(id)} className={clsx("whitespace-nowrap py-1", id === asset ? "font-semibold text-accent" : "text-dim hover:text-fg")}>{BY_ID[id]?.name}</button>
-          ))}
-        </div>
-        <div className="no-bar flex max-w-full items-center gap-4 overflow-x-auto sm:ml-auto">
-          {!ownEvents && LAYERS.map((l) => <Toggle key={l.id} on={layers[l.id]} onClick={() => toggleLayer(l.id)}>{l.label}</Toggle>)}
-          {!ownEvents && <span className="h-4 w-px shrink-0 bg-line-2" />}
-          {minimal ? (
-            <>
-              {smas.map((n, i) => (
-                <span key={i} className="flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="h-0.5 w-3" style={{ background: SMA_COLORS[i % SMA_COLORS.length] }} />
-                  <label>Moyenne <select value={n} onChange={(e) => setSmas((l) => l.map((x, j) => (j === i ? Number(e.target.value) : x)))} className="num bg-transparent text-fg">
-                    {SMA_PERIODS.map((p) => <option key={p} value={p} className="bg-panel-2">{p}</option>)}
-                  </select></label>
-                  <button onClick={() => setSmas((l) => l.filter((_, j) => j !== i))} className="px-1 text-mute hover:text-fg" aria-label={`Retirer la moyenne ${n}`}>×</button>
+      <div data-toolbar className="pb-2">
+        {compact ? (
+          <div className="flex items-center gap-3 px-3 py-1">
+            <AssetPicker value={asset} onChange={onAsset} />
+            {price != null && <span className="num font-semibold">{fmtNum(price, digits)}</span>}
+            {dayPct != null && <span className={clsx("num text-[13px]", dayPct >= 0 ? "text-up" : "text-down")}>{fmtPct(dayPct)}</span>}
+            <div className="ml-auto"><Segmented value={tf} onChange={setTf} size="xs" options={frames.map((t) => ({ value: t.id, label: t.label }))} /></div>
+          </div>
+        ) : (
+          <>
+            {/* Actif, prix, journée */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-5 pt-3">
+              <AssetPicker value={asset} onChange={onAsset} large />
+              {price != null && dayChg != null && (
+                <span className="num flex items-center gap-3">
+                  <Rolling className={clsx("text-[30px] font-semibold transition-colors duration-300", flash === "up" ? "text-up" : flash === "down" ? "text-down" : "text-fg")}>{fmtNum(price, digits)}</Rolling>
+                  {dayPct != null && <span className={clsx("rounded-md px-2 py-0.5 text-[15px] font-semibold", dayPct >= 0 ? "bg-up/14 text-up" : "bg-down/14 text-down")}>{fmtPct(dayPct)}</span>}
                 </span>
-              ))}
-              {smas.length < 3 && (
-                <button onClick={() => setSmas((l) => [...l, SMA_PERIODS.find((p) => !l.includes(p) && p >= 20) ?? 20])} className="whitespace-nowrap py-1 text-dim hover:text-fg">Ajouter une moyenne</button>
               )}
-            </>
-          ) : MAS.map((m) => (
-            <Toggle key={m.id} color={m.color} on={mas.has(m.id)} onClick={() => setMas((s) => { const n = new Set(s); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}>{m.label}</Toggle>
-          ))}
-        </div>
-      </div>
+              {price != null && day && <DayRange price={price} day={day} digits={digits} />}
+              <span className="sm:ml-auto"><StreamInfo rt={rt} history={data?.source} fr={fr} /></span>
+              {tools}
+            </div>
+
+            {/* Sur téléphone, où la liste de marchés est repliée : marchés favoris */}
+            <div className="no-bar flex gap-4 overflow-x-auto px-5 pt-1 text-[13px] lg:hidden">
+              {favorites.map((id) => (
+                <button key={id} onClick={() => onAsset(id)} className={clsx("whitespace-nowrap py-1", id === asset ? "font-semibold text-accent" : "text-dim hover:text-fg")}>{BY_ID[id]?.name}</button>
+              ))}
+            </div>
+
+            {/* Unité de temps, annonces, affichage */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-5 pt-2 text-[13px]">
+              <div className="no-bar max-w-full overflow-x-auto" title="Touches 1 à 9 du clavier">
+                <div className="w-max"><Segmented value={tf} onChange={setTf} size="xs" options={frames.map((t) => ({ value: t.id, label: t.label }))} /></div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 sm:ml-auto">
+                {!ownEvents && LAYERS.map((l) => <Toggle key={l.id} bubble={l.id} on={layers[l.id]} onClick={() => toggleLayer(l.id)}>{l.label}</Toggle>)}
+                {display}
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {error ? <div className="p-5"><ErrorState error={error} hint="Essaie une autre unité de temps : certaines sources n'ont pas tout l'historique intraday." /></div>
@@ -238,7 +345,7 @@ export default function TradingChart({
         : (
           <div className="relative">
             {bar && (
-              <p className="num pointer-events-none absolute left-5 top-2 z-10 flex flex-wrap gap-x-3 text-[13px] text-mute">
+              <p className="num pointer-events-none absolute left-5 top-2.5 z-10 flex flex-wrap gap-x-3 text-[13px] text-mute">
                 <span className="hidden sm:inline">O <span className="text-dim">{fmtNum(bar.open, digits)}</span></span>
                 <span>H <span className="text-dim">{fmtNum(bar.high, digits)}</span></span>
                 <span>B <span className="text-dim">{fmtNum(bar.low, digits)}</span></span>
@@ -247,7 +354,7 @@ export default function TradingChart({
               </p>
             )}
             <PriceChart key={`${asset}-${tf}`} candles={candles} events={events} selectedId={selectedId} focusId={focusId} onEventClick={onEventClick} assetName={ins?.name} height={height} intraday={tfMin < 1440}
-              digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal} onCrosshair={setHover} barSeconds={tfMin * 60} countdown={rt.live} onBar={setLiveBar} />
+              digits={Math.min(digits, 4)} live={live} overlays={overlays} showVolume={!minimal && !compact} onCrosshair={setHover} barSeconds={tfMin * 60} countdown={rt.live} onBar={setLiveBar} sessions={view.sessions} levels={levels} />
           </div>
         )}
     </div>

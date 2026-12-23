@@ -1,10 +1,12 @@
 "use client";
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useRef, useState, useEffect } from "react";
 import clsx from "clsx";
 import { T, SERIES, alpha } from "@/lib/theme";
 import { useApi } from "@/lib/useApi";
 import { Panel, Segmented, Badge, Skeleton, ErrorState, Meter, Sparkline, CenterBar, RangeMark } from "@/components/ui";
 import { useEdition } from "@/lib/useEdition";
+import { useAsset } from "@/lib/useAsset";
+import CotMap from "@/components/widgets/CotMap";
 import EChart, { AXIS, LEGEND, TOOLTIP } from "@/components/charts/EChart";
 import { useMounted } from "@/lib/useMounted";
 import { fmtCompact, fmtSigned, fmtNum, tone, countdown } from "@/lib/format";
@@ -17,7 +19,7 @@ interface Summary {
   alerts: { kind: string; tone: "up" | "down" | "neutral"; text: string }[]; weekZ: number;
   report: "TFF" | "DIS" | null; detail: DetailCat[] | null; fundIndex: number | null; fundNet: number | null; fundChange: number | null; streak: number; oiChange: number;
 }
-type Row = Summary & { spark: number[] };
+type Row = Summary & { spark: number[]; trail?: number[]; dates?: string[] };
 type Detail = Summary & { history: CotPoint[] };
 
 // Instrument de prix associé (inverse = la paire cotée est USD/XXX, donc mouvement opposé à la devise)
@@ -27,6 +29,9 @@ const PRICE_MAP: Record<string, { id: string; inverse?: boolean }> = {
   SILVER: { id: "XAGUSD" }, COPPER: { id: "COPPER" }, WTI: { id: "WTI" }, NATGAS: { id: "NATGAS" }, ES: { id: "SPX" }, NQ: { id: "NDX" },
   YM: { id: "DJI" }, VIX: { id: "VIX" }, BTC: { id: "BTCUSD" }, ZN: { id: "US10Y", inverse: true }, ZB: { id: "US10Y", inverse: true },
 };
+
+/** Marché COT qui correspond à un actif du terminal */
+const COT_OF: Record<string, string> = Object.fromEntries(Object.entries(PRICE_MAP).reverse().map(([m, p]) => [p.id, m]));
 
 const ALERT_LABEL: Record<string, string> = { extreme_long: "Extrême long", extreme_short: "Extrême short", divergence: "Divergence", flow: "Flux inhabituel", flip: "Bascule", funds: "Fonds", streak: "Série" };
 
@@ -59,9 +64,18 @@ export default function CotPage() {
   const [group, setGroup] = useState<(typeof GROUPS)[number]>("Tous");
   const [sel, setSelState] = useState("GOLD");
   // Marché sélectionné dans l'adresse (?m=GOLD) : lien partageable et conservé au rechargement
-  useEffect(() => { const m = new URLSearchParams(window.location.search).get("m"); if (m) setSelState(m.toUpperCase()); }, []);
+  const [asset, setAsset] = useAsset();
+  const fromUrl = useRef(true);
+  useEffect(() => {
+    const m = fromUrl.current ? new URLSearchParams(window.location.search).get("m")?.toUpperCase() : null;
+    fromUrl.current = false;
+    // Le marché suit l'actif choisi dans la liste de gauche, sauf si l'adresse en impose un
+    if (m) setSelState(m);
+    else if (COT_OF[asset]) setSelState((s) => (PRICE_MAP[s]?.id === asset ? s : COT_OF[asset]));
+  }, [asset]);
   const setSel = (id: string) => {
     setSelState(id);
+    if (PRICE_MAP[id]) setAsset(PRICE_MAP[id].id);
     const u = new URL(window.location.href); u.searchParams.set("m", id); window.history.replaceState(null, "", u);
   };
   const [sort, setSort] = useState<"default" | "index" | "funds" | "change">("default");
@@ -174,6 +188,7 @@ export default function CotPage() {
         <CotDetail id={sel} />
       </div>
 
+      <CotMap rows={data} sel={sel} onSelect={setSel} />
       {full && <SmartMoney data={data} sel={sel} onSelect={setSel} />}
       <Signals data={data} sel={sel} onSelect={setSel} />
     </div>

@@ -4,9 +4,12 @@ import { usePathname } from "next/navigation";
 import clsx from "clsx";
 import { useEffect, useState, type ReactNode } from "react";
 import QuoteStrip from "./QuoteStrip";
+import Watchlist from "./Watchlist";
 import AlertCenter from "@/components/AlertCenter";
 import { ACCESS_COOKIE, editionOf, isModuleOpen, type Edition } from "@/lib/modules";
 import CommandPalette from "./CommandPalette";
+import { useApi } from "@/lib/useApi";
+import { countdown } from "@/lib/format";
 
 const GROUPS: { title: string; items: { href: string; label: string; short?: string }[] }[] = [
   { title: "Marchés", items: [
@@ -62,12 +65,29 @@ function Sessions() {
   );
 }
 
+/** Prochaine publication à fort impact, toutes devises : toujours visible, en rouge dans les cinq dernières minutes */
+function NextRelease({ href }: { href: string }) {
+  const { data } = useApi<{ id: string; title: string; currency: string; date: string; impact: string; forecast: string }[]>("/api/calendar", 300);
+  const [now, setNow] = useState(0);
+  useEffect(() => { setNow(Date.now()); const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const next = now ? (data ?? []).filter((e) => e.impact === "High" && new Date(e.date).getTime() > now).sort((a, b) => a.date.localeCompare(b.date))[0] : undefined;
+  if (!next) return null;
+  const soon = new Date(next.date).getTime() - now < 5 * 60e3;
+  return (
+    <Link href={href} className="num hidden min-w-0 items-baseline gap-2 text-[13px] text-dim hover:text-fg md:flex" title={next.forecast ? `Prévu ${next.forecast}` : undefined}>
+      <span className="truncate">{next.title} ({next.currency})</span>
+      <span className={clsx("whitespace-nowrap font-semibold", soon ? "text-down" : "text-gold")}>{countdown(next.date)}</span>
+    </Link>
+  );
+}
+
 function Brand({ logo }: { logo: string | null }) {
   return (
-    <div className="flex h-14 items-center gap-3 bg-electric px-5 text-white">
+    <div className="lit relative m-3 mb-1 flex h-12 shrink-0 items-center gap-3 overflow-clip rounded-xl px-4">
+      <span aria-hidden className="absolute inset-y-0 left-0 w-16 bg-linear-to-r from-transparent via-white/25 to-transparent" style={{ animation: "sheen 7s ease-in-out infinite" }} />
       {/* Logo Olinvest : déposer le fichier dans public/logo.png pour l'afficher */}
       {logo && <img src={logo} alt="Olinvest" className="h-8 w-8 object-contain" />}
-      <p className="font-display text-[25px] leading-none">Olin Terminal</p>
+      <p className="font-display relative text-[24px] leading-none">Olin Terminal</p>
     </div>
   );
 }
@@ -89,6 +109,19 @@ export default function Shell({ children }: { children: ReactNode }) {
   useEffect(() => {
     setEdition(editionOf(document.cookie.split("; ").find((c) => c.startsWith(`${ACCESS_COOKIE}=`))?.split("=")[1]));
   }, [path]);
+  // Reflet qui suit la souris sur les plaques
+  useEffect(() => {
+    if (!window.matchMedia("(hover: hover)").matches) return;
+    const on = (e: PointerEvent) => {
+      const el = (e.target as HTMLElement).closest?.<HTMLElement>(".desk > :not(.desk), .dash .react-grid-item > section");
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      el.style.setProperty("--mx", `${e.clientX - r.left}px`);
+      el.style.setProperty("--my", `${e.clientY - r.top}px`);
+    };
+    window.addEventListener("pointermove", on, { passive: true });
+    return () => window.removeEventListener("pointermove", on);
+  }, []);
   const full = edition === "full";
   const groups = edition ? GROUPS.map((g) => ({ ...g, items: g.items.filter((n) => isModuleOpen(n.href, edition)) })).filter((g) => g.items.length) : [];
   const nav = groups.flatMap((g) => g.items);
@@ -97,33 +130,37 @@ export default function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen">
-      <aside className={clsx("fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-line bg-rail lg:translate-x-0", open ? "translate-x-0" : "-translate-x-full")}>
+      <aside className={clsx("fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-white/6 bg-linear-to-b from-[#10143a] to-[#080a1c] transition-transform duration-300 lg:translate-x-0", open ? "translate-x-0" : "-translate-x-full")}>
         <Brand logo={logo} />
-        <nav className="flex-1 overflow-y-auto pb-6 pt-1 lg:pt-3">
+        <nav className={clsx("shrink-0", full ? "pb-3" : "py-3")}>
           {groups.map((g) => (
-            <div key={g.title} className={full ? "pt-5" : ""}>
-              {full && <p className="px-5 pb-1 text-[13px] text-mute">{g.title}</p>}
+            <div key={g.title} className={full ? "pt-3" : ""}>
+              {full && <p className="px-6 pb-0.5 text-[12px] text-mute">{g.title}</p>}
               {g.items.map((n) => (
                 <Link key={n.href} href={n.href} onClick={() => setOpen(false)} aria-current={n === current ? "page" : undefined}
-                  className={clsx("block px-5 py-2 text-[15px] font-medium", n === current ? "bg-electric text-white" : "text-dim hover:bg-panel-2 hover:text-fg")}>
+                  className={clsx("mx-3 block rounded-lg px-3 font-medium transition-colors", full ? "py-[5px] text-[14px]" : "py-2 text-[15px]", n === current ? "lit" : "text-dim hover:bg-white/6 hover:text-fg")}>
                   {n.label}
                 </Link>
               ))}
             </div>
           ))}
         </nav>
-        <p className="px-5 py-4 text-[12px] leading-relaxed text-mute">Informations indicatives, pas un conseil en investissement.</p>
+        <div className="min-h-0 flex-1 overflow-y-auto border-t border-white/6 py-2">
+          {edition && <Watchlist onPick={() => setOpen(false)} />}
+        </div>
+        <p className="border-t border-white/6 px-6 py-3 text-[12px] leading-snug text-mute">Informations indicatives, pas un conseil en investissement.</p>
       </aside>
       {open && <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setOpen(false)} />}
 
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-56">
-        <header className="sticky top-0 z-20 border-b border-line bg-bg">
+      <div className="flex min-w-0 flex-1 flex-col lg:pl-60">
+        <header className="sticky top-0 z-20 border-b border-white/6 bg-[#0a0d2e]/70 backdrop-blur-xl">
           <div className="flex h-14 items-center gap-5 px-5">
             <button className="-ml-2 p-2 text-dim lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
             </button>
             <h1 className="font-display truncate text-[26px] leading-none text-fg">{edition ? (current && isModuleOpen(current.href, edition) ? current.label : "Olin Terminal") : ""}</h1>
-            <div className="ml-auto flex items-center gap-6">
+            <div className="ml-auto flex min-w-0 items-center gap-6">
+              {edition && <NextRelease href={full ? "/calendar" : "/chart"} />}
               <Sessions />
               {full && (
                 <button onClick={() => window.dispatchEvent(new Event("open-palette"))} className="hidden items-center gap-2 text-[13px] text-dim hover:text-fg md:flex">
@@ -133,11 +170,11 @@ export default function Shell({ children }: { children: ReactNode }) {
               {full && <AlertCenter />}
             </div>
           </div>
-          {full && <QuoteStrip />}
+          {full && <div className="lg:hidden"><QuoteStrip /></div>}
         </header>
-        <main className="flex-1 pb-16 lg:pb-0">{children}</main>
+        <main className="flex-1 p-3 pb-20 lg:pb-3">{children}</main>
         {/* Téléphone : onglets en bas */}
-        <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-rail lg:hidden">
+        <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-white/8 bg-[#0a0d24]/85 backdrop-blur-xl lg:hidden">
           <div className="flex">
             {tabs.map((href) => {
               const n = NAV.find((x) => x.href === href)!;

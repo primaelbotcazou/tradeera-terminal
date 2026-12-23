@@ -7,8 +7,8 @@ import { PINE_EXAMPLES } from "@/lib/vela/pineExamples";
 import EventRail from "@/components/widgets/EventRail";
 import { Segmented } from "@/components/ui";
 import { useEdition } from "@/lib/useEdition";
-import { BY_ID } from "@/lib/instruments";
-import TradingChart from "@/components/charts/TradingChart";
+import { useAsset } from "@/lib/useAsset";
+import TradingChart, { type Timeframe } from "@/components/charts/TradingChart";
 
 const VelaTerminal = dynamic(() => import("@/components/charts/VelaTerminal").then((m) => m.VelaTerminal), { ssr: false });
 
@@ -41,7 +41,7 @@ export default function ChartPage() {
   if (edition === "client") return <EventChart full={false} />;
   return (
     <>
-      <div className="border-b border-line px-3">
+      <div className="pb-3">
         <Segmented value={view} onChange={setView} options={[{ value: "events", label: "Prix et annonces" }, { value: "pine", label: "Indicateurs et Pine" }]} />
       </div>
       {view === "events" ? <EventChart full /> : <PineChart />}
@@ -49,29 +49,107 @@ export default function ChartPage() {
   );
 }
 
+type Split = "1" | "2" | "4";
+const SPLIT_KEY = "olin-chart-split";
+interface Cell { asset: string; tf: Timeframe }
+/** Graphiques ajoutés à côté du principal */
+const SIDE: Cell[] = [{ asset: "NDX", tf: "15m" }, { asset: "EURUSD", tf: "15m" }, { asset: "BTCUSD", tf: "15m" }];
+
+/** Dessin de la disposition : 1, 2 ou 4 zones */
+function SplitIcon({ n }: { n: Split }) {
+  return (
+    <svg viewBox="0 0 16 12" width="20" height="15" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden>
+      <rect x=".6" y=".6" width="14.8" height="10.8" />
+      {n !== "1" && <path d="M8 .6v10.8" />}
+      {n === "4" && <path d="M.6 6h14.8" />}
+    </svg>
+  );
+}
+
 /** Graphique avec les publications et les titres sous les bougies, et la colonne des annonces à venir */
 function EventChart({ full }: { full: boolean }) {
-  const [asset, setAssetState] = useState("XAUUSD");
+  const [asset, setShared] = useAsset();
   const [focus, setFocus] = useState<string | null>(null);
-  const [h, setH] = useState(560);
+  const [room, setRoom] = useState(640); // hauteur disponible sous la barre du haut
+  const [bar, setBar] = useState(88); // hauteur de la barre d'outils du graphique, selon la largeur
+  const [wide, setWide] = useState(true);
+  const [split, setSplitState] = useState<Split>("1");
+  const [side, setSide] = useState<Cell[]>(SIDE);
+  const [active, setActive] = useState(0); // graphique dont la colonne de droite montre les annonces
+  const [zoomed, setZoomed] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { const a = new URLSearchParams(location.search).get("s")?.toUpperCase(); if (a && BY_ID[a]) setAssetState(a); }, []);
-  const setAsset = (a: string) => { setAssetState(a); setFocus(null); const u = new URL(location.href); u.searchParams.set("s", a); history.replaceState(null, "", u); };
+  const setAsset = (a: string) => { setShared(a); setFocus(null); };
+
+  useEffect(() => { const a = new URLSearchParams(location.search).get("s")?.toUpperCase(); if (a) setShared(a); }, [setShared]);
+  useEffect(() => { const u = new URL(location.href); if (u.searchParams.get("s") !== asset) { u.searchParams.set("s", asset); history.replaceState(null, "", u); } }, [asset]);
   useEffect(() => {
-    // Le graphique remplit l'écran sous sa barre d'outils, dont la hauteur dépend de la largeur
-    const bar = box.current?.querySelector<HTMLElement>("[data-toolbar]");
-    const fit = () => setH(window.innerWidth < 1024 ? Math.max(360, window.innerHeight * 0.58) : Math.max(420, window.innerHeight - (box.current?.offsetTop ?? 56) - (bar?.offsetHeight ?? 88)));
+    if (!full) return;
+    try { const v = JSON.parse(localStorage.getItem(SPLIT_KEY) || "null"); if (["1", "2", "4"].includes(v?.split)) setSplitState(v.split); if (v?.side?.length === 3) setSide(v.side); } catch {}
+  }, [full]);
+  const save = (sp: Split, si: Cell[]) => { try { localStorage.setItem(SPLIT_KEY, JSON.stringify({ split: sp, side: si })); } catch {} };
+  const setSplit = (n: Split) => { setSplitState(n); setActive(0); save(n, side); };
+  const setCell = (i: number, c: Partial<Cell>) => { const n = side.map((x, k) => (k === i ? { ...x, ...c } : x)); setSide(n); save(split, n); };
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const fit = () => {
+      setWide(window.innerWidth >= 1024);
+      setZoomed(document.fullscreenElement === el);
+      setRoom(window.innerHeight - 12 - (document.fullscreenElement === el ? 12 : el.getBoundingClientRect().top + window.scrollY));
+      setBar(el.querySelector<HTMLElement>("[data-toolbar]")?.offsetHeight ?? 88);
+    };
     fit();
     const ro = new ResizeObserver(fit);
-    if (bar) ro.observe(bar);
+    const tb = el.querySelector("[data-toolbar]");
+    if (tb) ro.observe(tb);
     window.addEventListener("resize", fit);
-    return () => { ro.disconnect(); window.removeEventListener("resize", fit); };
+    document.addEventListener("fullscreenchange", fit);
+    return () => { ro.disconnect(); window.removeEventListener("resize", fit); document.removeEventListener("fullscreenchange", fit); };
   }, []);
+  const zoom = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void box.current?.requestFullscreen?.(); };
+  // F : plein écran
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => { if (e.key.toLowerCase() === "f" && !e.metaKey && !e.ctrlKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)) zoom(); };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
+
+  const n = full && wide ? split : "1";
+  const rows = n === "4" ? 2 : 1;
+  const mainH = wide ? Math.max(rows === 2 ? 200 : 420, Math.floor((room - 12 * (rows - 1)) / rows) - bar - 2) : Math.max(360, window.innerHeight * 0.58);
+  const cellBar = 50;
+  const cellH = Math.max(200, Math.floor((room - 12 * (rows - 1)) / rows) - cellBar - 2);
+  const railAsset = active === 0 ? asset : side[active - 1].asset;
+
+  const tools = wide && (
+    <div className="flex items-center gap-1 text-mute">
+      {full && (["1", "2", "4"] as Split[]).map((k) => (
+        <button key={k} onClick={() => setSplit(k)} aria-pressed={split === k} aria-label={k === "1" ? "Un graphique" : `${k} graphiques`} title={k === "1" ? "Un graphique" : `${k} graphiques côte à côte`}
+          className={clsx("p-1.5 hover:text-fg", split === k && "text-accent")}><SplitIcon n={k} /></button>
+      ))}
+      <button onClick={zoom} aria-label={zoomed ? "Quitter le plein écran" : "Plein écran"} title={zoomed ? "Quitter le plein écran (F)" : "Plein écran (F)"} className="-mr-1.5 p-1.5 hover:text-fg">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4">{zoomed ? <path d="M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4" /> : <path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" />}</svg>
+      </button>
+    </div>
+  );
+
   return (
     <div ref={box} className="desk xl:grid-cols-[minmax(0,1fr)_320px]">
-      <TradingChart asset={asset} onAsset={setAsset} height={h} focusId={focus} minimal={!full} />
+      <div className={clsx("desk", n !== "1" && "grid-cols-2")}>
+        <div className="relative" onPointerDown={() => setActive(0)}>
+          {n !== "1" && active === 0 && <span className="lit absolute inset-x-0 top-0 z-10 h-[3px]" />}
+          <TradingChart asset={asset} onAsset={setAsset} height={mainH} focusId={active === 0 ? focus : null} minimal={!full} tools={tools} />
+        </div>
+        {n !== "1" && side.slice(0, Number(n) - 1).map((c, i) => (
+          <div key={i} className="relative" onPointerDown={() => setActive(i + 1)}>
+            {active === i + 1 && <span className="lit absolute inset-x-0 top-0 z-10 h-[3px]" />}
+            <TradingChart compact asset={c.asset} onAsset={(a) => setCell(i, { asset: a })} tf={c.tf} onTf={(tf) => setCell(i, { tf })} height={cellH} focusId={active === i + 1 ? focus : null} />
+          </div>
+        ))}
+      </div>
       <div className="relative">
-        <EventRail asset={asset} onFocus={setFocus} className="xl:absolute xl:inset-0" />
+        <EventRail asset={railAsset} onFocus={setFocus} className="xl:absolute xl:inset-0" />
       </div>
     </div>
   );
@@ -132,7 +210,7 @@ function PineChart() {
   const go = (s: string) => { setSymbol(s); chart.current?.setSymbol(s); };
 
   return (
-    <div className="flex h-[calc(100dvh-13rem)] min-h-[460px] flex-col lg:h-[calc(100dvh-8.4rem)]">
+    <div className="flex h-[calc(100dvh-13rem)] min-h-[460px] flex-col overflow-clip rounded-xl border border-accent/11 bg-panel lg:h-[calc(100dvh-8.6rem)]">
       <div className="flex flex-wrap items-center gap-4 border-b border-line px-5 py-2">
         <div className="flex flex-wrap gap-x-4">
           {QUICK.map((q) => (

@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
+import { selectAsset } from "@/lib/useAsset";
 import { INSTRUMENTS, CLASS_LABEL } from "@/lib/instruments";
 
 export interface NavItem { href: string; label: string }
@@ -37,15 +38,15 @@ export default function CommandPalette({ nav }: { nav: NavItem[] }) {
 
   const go = (href: string) => {
     setOpen(false);
-    // Déjà sur le graphique : on recharge la page avec le nouvel actif
-    if (href.startsWith("/chart?") && window.location.pathname.endsWith("/chart")) window.location.search = href.slice(href.indexOf("?"));
-    else router.push(href);
+    const asset = href.match(/^\/chart\?s=(.+)$/)?.[1];
+    if (asset) selectAsset(asset);
+    if (!asset || !window.location.pathname.endsWith("/chart")) router.push(href);
   };
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-[12vh]" onClick={() => setOpen(false)}>
-      <div className="w-full max-w-lg rounded-md border border-line-2 bg-panel overflow-hidden" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-[#060817]/70 backdrop-blur-sm p-4 pt-[12vh]" onClick={() => setOpen(false)}>
+      <div className="w-full max-w-lg float card-in overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-3 border-b border-line px-4">
           <svg viewBox="0 0 24 24" className="h-4 w-4 text-mute" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <input ref={input} value={q} onChange={(e) => { setQ(e.target.value); setI(0); }}
@@ -61,7 +62,7 @@ export default function CommandPalette({ nav }: { nav: NavItem[] }) {
           {items.map((x, k) => (
             <li key={x.key}>
               <button onMouseEnter={() => setI(k)} onClick={() => go(x.href)}
-                className={clsx("flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[14px]", k === i ? "bg-electric text-white" : "text-dim")}>
+                className={clsx("flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[14px]", k === i ? "lit" : "text-dim")}>
                 <span>{x.label}</span><span className="text-[13px] opacity-70">{x.sub}</span>
               </button>
             </li>

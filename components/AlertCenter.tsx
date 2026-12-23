@@ -120,7 +120,7 @@ export default function AlertCenter() {
           {!prefs.enabled && <span className="absolute inset-0 grid place-items-center"><span className="h-px w-5 rotate-45 bg-mute" /></span>}
         </button>
         {open && (
-          <div className="absolute right-0 top-10 rounded-md border border-line-2 z-50 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden bg-panel-2">
+          <div className="absolute right-0 top-10 float card-in z-50 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden">
             <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
               <p className="text-[16px] font-semibold">Alertes</p>
               <button onClick={() => setOpen(false)} className="text-[13px] text-mute hover:text-fg">Fermer</button>
@@ -150,7 +150,7 @@ export default function AlertCenter() {
       <div className="pointer-events-none fixed right-4 top-16 z-[60] flex w-[340px] max-w-[calc(100vw-2rem)] flex-col gap-2">
         {toasts.map((a) => (
           <Link key={a.id} href={a.href} onClick={() => setToasts((t) => t.filter((x) => x.id !== a.id))}
-            className={clsx("pointer-events-auto block rounded-md border border-line-2 bg-panel-2 px-4 py-3")}>
+            className={clsx("pointer-events-auto float card-in block px-4 py-3")}>
             <p className={clsx("text-[14px] font-semibold", a.tone === "down" ? "text-down" : a.tone === "gold" ? "text-gold" : "text-accent")}>{a.title}</p>
             <p className="line-clamp-2 text-[13px] text-dim">{a.body}</p>
           </Link>

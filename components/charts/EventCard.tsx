@@ -2,6 +2,7 @@
 import type { CSSProperties } from "react";
 import clsx from "clsx";
 import { priceReaction, type ChartEvent } from "@/lib/chartEvents";
+import { BubbleKey } from "./EventBubble";
 import { countdown, fmtPct, tone } from "@/lib/format";
 
 const IMPACT = { 3: "impact fort", 2: "impact moyen", 1: "impact faible" } as const;
@@ -23,13 +24,14 @@ export default function EventCard({ items, candles, barSeconds, assetName, inter
   const figures = ([["Publié", e.actual], ["Prévu", e.forecast], ["Précédent", e.previous]] as const).filter(([, v]) => v);
 
   return (
-    <div style={style} className={clsx("absolute z-20 rounded-md border border-line-2 bg-panel-2 text-left", !interactive && "pointer-events-none")}>
+    <div style={style} className={clsx("float card-in absolute z-20 text-left", !interactive && "pointer-events-none")}>
       <div className="px-4 pb-3 pt-3">
-        <p className="flex justify-between gap-3 text-[13px] text-dim">
-          <span>{when(e, daily)}{e.estimated && <span className="text-mute"> (date estimée)</span>}</span>
+        <p className="flex items-center gap-2 text-[13px] text-dim">
+          <BubbleKey kind={e.kind} impact={e.impact} tag={e.kind === "eco" ? e.tag : undefined} />
+          <span className="mr-auto">{when(e, daily)}{e.estimated && <span className="text-mute"> (date estimée)</span>}</span>
           {ahead && <span className="num font-semibold text-gold">{countdown(new Date(e.time * 1000).toISOString())}</span>}
         </p>
-        <p className="mt-1 line-clamp-4 text-[15px] font-semibold leading-snug text-fg">{e.title}</p>
+        <p className="mt-1.5 line-clamp-4 text-[15px] font-semibold leading-snug text-fg">{e.title}</p>
         <p className="mt-0.5 text-[13px] text-mute">{e.origin}, {IMPACT[e.impact]}</p>
 
         {figures.length > 0 && (
@@ -44,7 +46,7 @@ export default function EventCard({ items, candles, barSeconds, assetName, inter
       </div>
 
       {moves.length > 0 && (
-        <div className="num border-t border-line-2 px-4 py-2.5">
+        <div className="num border-t border-white/10 px-4 py-2.5">
           <p className="text-[12px] text-mute">{assetName ?? "Prix"}, ensuite</p>
           <p className="mt-0.5 flex flex-wrap gap-x-5 text-[13px] text-dim">
             {moves.map((m) => <span key={m.label} className="whitespace-nowrap">{m.label} <b className={clsx("font-semibold", tone(m.pct))}>{fmtPct(m.pct)}</b></span>)}
@@ -53,10 +55,10 @@ export default function EventCard({ items, candles, barSeconds, assetName, inter
       )}
 
       {rest.length > 0 && (
-        <ul className="border-t border-line-2 px-4 py-2 text-[13px]">
+        <ul className="border-t border-white/10 px-4 py-2 text-[13px]">
           {rest.slice(0, 4).map((r) => (
             <li key={r.id} className="flex gap-2 py-0.5">
-              <span className="w-6 shrink-0 font-semibold text-dim">{r.tag}</span>
+              <span className="flex w-8 shrink-0 items-center"><BubbleKey kind={r.kind} impact={r.impact} tag={r.kind === "eco" ? r.tag : undefined} /></span>
               <span className="min-w-0 flex-1 truncate text-fg">{r.title}</span>
               {(r.actual || r.forecast) && <span className="num shrink-0 text-dim">{r.actual || r.forecast}</span>}
             </li>

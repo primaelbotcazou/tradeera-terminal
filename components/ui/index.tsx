@@ -1,11 +1,12 @@
 "use client";
 import clsx from "clsx";
-import type { ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useTween } from "@/lib/useFlash";
 
 export type Tone = "up" | "down" | "gold" | "blue" | "neutral" | "violet";
 const TEXT: Record<Tone, string> = { up: "text-up", down: "text-down", gold: "text-gold", blue: "text-accent", violet: "text-accent", neutral: "text-dim" };
 
-/** Zone du plan de travail. Sans bordure : ce sont les filets de `.desk` qui séparent les zones. */
+/** Plaque du plan de travail (le relief vient de `.desk`, dans globals.css). */
 export function Panel({ title, subtitle, right, children, className, bodyClass }: {
   title?: ReactNode; subtitle?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; bodyClass?: string;
 }) {
@@ -25,20 +26,72 @@ export function Panel({ title, subtitle, right, children, className, bodyClass }
   );
 }
 
-/** Choix exclusif : du texte, l'option active est soulignée en électrique. */
+/** Choix exclusif : une plaque éclairée glisse sous l'option active. */
 export function Segmented<T extends string>({ value, options, onChange, size = "sm" }: {
   value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; size?: "sm" | "xs";
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [thumb, setThumb] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const place = () => {
+      const b = el.querySelector<HTMLElement>('[aria-pressed="true"]');
+      if (b) setThumb((t) => (t && t.left === b.offsetLeft && t.top === b.offsetTop && t.width === b.offsetWidth ? t : { left: b.offsetLeft, top: b.offsetTop, width: b.offsetWidth, height: b.offsetHeight }));
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [value, options.length]);
   return (
-    <div className="flex flex-wrap items-center">
+    <div ref={box} className="groove relative flex w-fit flex-wrap items-center !rounded-lg p-[3px]">
+      {thumb && <span className="lit absolute rounded-md transition-all duration-300 ease-out" style={thumb} />}
       {options.map((o) => (
         <button key={o.value} onClick={() => onChange(o.value)} aria-pressed={value === o.value}
-          className={clsx("border-b-2 font-medium", size === "sm" ? "px-3 py-1.5 text-[14px]" : "px-2 py-1 text-[13px]",
-            value === o.value ? "border-electric-2 text-fg" : "border-transparent text-mute hover:text-fg")}>
+          className={clsx("relative whitespace-nowrap rounded-md font-medium transition-colors", size === "sm" ? "px-3.5 py-1.5 text-[14px]" : "px-2.5 py-1 text-[13px]",
+            value === o.value ? "text-white" : "text-mute hover:text-fg")}>
           {o.label}
         </button>
       ))}
     </div>
+  );
+}
+
+/** Nombre dont les chiffres roulent quand la valeur change, comme un compteur. */
+export function Rolling({ children, className }: { children: string; className?: string }) {
+  const chars = [...children];
+  return (
+    <span className={clsx("num inline-flex overflow-clip leading-[1.1]", className)} aria-label={children} role="text">
+      {chars.map((c, i) => {
+        // Les colonnes sont comptées depuis la droite : un chiffre de plus à gauche ne décale pas les autres
+        const key = chars.length - i;
+        return /\d/.test(c) ? (
+          <span key={key} aria-hidden className="relative inline-block">
+            <span className="invisible">{c}</span>
+            <span className="absolute inset-x-0 top-0 flex flex-col transition-transform duration-500 ease-out" style={{ transform: `translateY(-${Number(c) * 10}%)` }}>
+              {"0123456789".split("").map((d) => <span key={d} className="h-[1.1em]">{d}</span>)}
+            </span>
+          </span>
+        ) : <span key={key} aria-hidden className="whitespace-pre">{c}</span>;
+      })}
+    </span>
+  );
+}
+
+/** Anneau de score sur 100 */
+export function Ring({ value, size = 42, tone, children }: { value: number; size?: number; tone?: "up" | "down" | "gold" | "neutral"; children?: ReactNode }) {
+  const v = useTween(value);
+  const t = tone ?? (value >= 50 ? "down" : value >= 25 ? "gold" : "neutral");
+  const c = t === "up" ? "var(--color-up)" : t === "down" ? "var(--color-down)" : t === "gold" ? "var(--color-gold)" : "var(--color-mute)";
+  return (
+    <span className="relative grid shrink-0 place-items-center" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 40 40" className="absolute inset-0 -rotate-90" aria-hidden style={{ filter: `drop-shadow(0 0 5px color-mix(in srgb, ${c} 55%, transparent))` }}>
+        <circle cx="20" cy="20" r="17" fill="none" stroke="rgb(6 8 24 / .6)" strokeWidth="4" />
+        <circle cx="20" cy="20" r="17" fill="none" stroke={c} strokeWidth="3" strokeLinecap="round" pathLength="100" strokeDasharray={`${Math.max(0.1, v)} 100`} />
+      </svg>
+      <span className="num relative font-semibold leading-none" style={{ color: t === "neutral" ? "var(--color-dim)" : "var(--color-fg)", fontSize: size * 0.34 }}>{children ?? Math.round(v)}</span>
+    </span>
   );
 }
 
@@ -58,7 +111,7 @@ export function Skeleton({ className }: { className?: string }) {
 
 export function ErrorState({ error, hint }: { error: unknown; hint?: string }) {
   return (
-    <div className="flex h-full min-h-24 flex-col justify-center gap-1 border-l-2 border-down py-3 pl-4">
+    <div className="flex h-full min-h-24 flex-col justify-center gap-1 rounded-lg bg-down/8 px-4 py-3">
       <p className="text-[14px] font-semibold text-fg">Cette source ne répond pas pour le moment</p>
       <p className="text-[13px] text-dim">{hint ?? "Nouvel essai automatique dans quelques instants."}</p>
       <p className="text-[12px] text-mute">{error instanceof Error ? error.message : String(error)}</p>
@@ -66,46 +119,63 @@ export function ErrorState({ error, hint }: { error: unknown; hint?: string }) {
   );
 }
 
+/** Point qui émet une onde : la donnée arrive en direct */
+export function PulseDot({ className, still }: { className: string; still?: boolean }) {
+  return (
+    <span className="relative inline-block h-1.5 w-1.5">
+      {!still && <span className={clsx("ping-soft absolute inset-0 rounded-full", className)} />}
+      <span className={clsx("absolute inset-0 rounded-full", className)} />
+    </span>
+  );
+}
+
 export function LiveDot({ label = "En direct", tone = "up" }: { label?: string; tone?: "up" | "gold" }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-normal text-dim">
-      <span className={clsx("h-1.5 w-1.5 rounded-full", tone === "up" ? "bg-up" : "bg-gold")} />
+      <PulseDot className={tone === "up" ? "bg-up" : "bg-gold"} />
       {label}
     </span>
   );
 }
 
 export function Sparkline({ data, width = 90, height = 26, className, color }: { data: number[]; width?: number; height?: number; className?: string; color?: string }) {
+  const id = useId();
   if (!data || data.length < 2) return <svg width={width} height={height} />;
   const min = Math.min(...data), max = Math.max(...data);
   const r = max - min || 1;
-  const pts = data.map((v, i) => `${((i / (data.length - 1)) * width).toFixed(1)},${(height - 2 - ((v - min) / r) * (height - 4)).toFixed(1)}`);
+  const xy = data.map((v, i) => [(i / (data.length - 1)) * (width - 4), height - 3 - ((v - min) / r) * (height - 6)]);
+  const pts = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
   const c = color || (data.at(-1)! >= data[0] ? "var(--color-up)" : "var(--color-down)");
+  const [ex, ey] = xy.at(-1)!;
   return (
-    <svg width={width} height={height} className={clsx("inline-block", className)} viewBox={`0 0 ${width} ${height}`} aria-hidden>
-      <polyline points={pts.join(" ")} fill="none" stroke={c} strokeWidth="1.5" strokeLinejoin="round" />
+    <svg width={width} height={height} className={clsx("inline-block shrink-0", className)} viewBox={`0 0 ${width} ${height}`} aria-hidden>
+      <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={c} stopOpacity=".32" /><stop offset="1" stopColor={c} stopOpacity="0" /></linearGradient></defs>
+      <polygon points={`0,${height} ${pts} ${ex},${height}`} fill={`url(#${id})`} />
+      <polyline points={pts} fill="none" stroke={c} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" pathLength="1" strokeDasharray="1" style={{ animation: "draw 1s var(--ease-out)" }} />
+      <circle cx={ex} cy={ey} r="2" fill={c} />
     </svg>
   );
 }
 
 /** Réglette graduée : la valeur en grand, et sa place entre le minimum et le maximum. */
 export function Meter({ value, min = -100, max = 100, label, sub, compact }: { value: number; min?: number; max?: number; label?: ReactNode; sub?: ReactNode; compact?: boolean }) {
+  const shown = useTween(value);
   const t = Math.max(0, Math.min(1, (value - min) / (max - min)));
   const mid = (0 - min) / (max - min);
   const from = min < 0 ? mid : 0.5; // le remplissage part du neutre
-  const c = t > 0.6 ? "bg-up" : t < 0.4 ? "bg-down" : "bg-dim";
+  const c = t > 0.6 ? "fill-up" : t < 0.4 ? "fill-down" : "bg-dim";
   const txt = t > 0.6 ? "text-up" : t < 0.4 ? "text-down" : "text-fg";
   return (
     <div className="min-w-0">
       {label && <p className="truncate text-[13px] text-dim">{label}</p>}
       <p className={clsx("num font-semibold leading-none", compact ? "mt-1 text-[26px]" : "mt-1.5 text-[40px]", txt)}>
-        {min < 0 && value > 0 ? "+" : ""}{Math.round(value)}
+        {min < 0 && value > 0 ? "+" : ""}{Math.round(shown)}
       </p>
-      <div className="relative mt-3 h-1.5 bg-panel-3" role="img" aria-label={`${Math.round(value)} sur une échelle de ${min} à ${max}`}>
-        <span className={clsx("absolute inset-y-0", c)} style={{ left: `${Math.min(t, from) * 100}%`, width: `${Math.abs(t - from) * 100}%` }} />
-        <span className="absolute -inset-y-1 w-0.5 bg-fg" style={{ left: `calc(${t * 100}% - 1px)` }} />
+      <div className="groove relative mt-3.5 h-2" role="img" aria-label={`${Math.round(value)} sur une échelle de ${min} à ${max}`}>
+        <span className={clsx("absolute inset-y-0 rounded-full transition-all duration-700 ease-out", c)} style={{ left: `${Math.min(t, from) * 100}%`, width: `${Math.abs(t - from) * 100}%` }} />
+        <span className="knob absolute -inset-y-[3px] w-1.5 transition-all duration-700 ease-out" style={{ left: `calc(${t * 100}% - 3px)` }} />
       </div>
-      <div className="num mt-1.5 flex justify-between text-[12px] text-mute"><span>{min}</span>{sub && <span className="truncate px-2">{sub}</span>}<span>{max}</span></div>
+      <div className="num mt-2 flex justify-between text-[12px] text-mute"><span>{min}</span>{sub && <span className="truncate px-2">{sub}</span>}<span>{max}</span></div>
     </div>
   );
 }
@@ -114,8 +184,8 @@ export function Meter({ value, min = -100, max = 100, label, sub, compact }: { v
 export function Bar({ value, max = 100, tone }: { value: number; max?: number; tone?: "up" | "down" | "gold" | "neutral" }) {
   const w = Math.max(0, Math.min(100, (Math.abs(value) / max) * 100));
   return (
-    <div className="h-1.5 w-full bg-panel-3">
-      <div className={clsx("h-full", tone === "up" ? "bg-up" : tone === "down" ? "bg-down" : tone === "gold" ? "bg-gold" : "bg-accent")} style={{ width: `${w}%` }} />
+    <div className="groove h-2 w-full">
+      <div className={clsx("grow-x h-full origin-left rounded-full transition-[width] duration-500", tone === "up" ? "fill-up" : tone === "down" ? "fill-down" : tone === "gold" ? "fill-gold" : "fill-blue")} style={{ width: `${w}%` }} />
     </div>
   );
 }
@@ -124,8 +194,8 @@ export function Bar({ value, max = 100, tone }: { value: number; max?: number; t
 export function CenterBar({ value, max = 100 }: { value: number; max?: number }) {
   const w = Math.min(50, (Math.abs(value) / (max || 1)) * 50);
   return (
-    <div className="relative h-1.5 w-full bg-panel-3">
-      <span className={clsx("absolute inset-y-0", value >= 0 ? "bg-up" : "bg-down")} style={value >= 0 ? { left: "50%", width: `${w}%` } : { right: "50%", width: `${w}%` }} />
+    <div className="groove relative h-2 w-full">
+      <span className={clsx("grow-x absolute inset-y-0 transition-[width] duration-500", value >= 0 ? "fill-up origin-left rounded-r-full" : "fill-down origin-right rounded-l-full")} style={value >= 0 ? { left: "50%", width: `${w}%` } : { right: "50%", width: `${w}%` }} />
       <span className="absolute -inset-y-0.5 left-1/2 w-px bg-mute" />
     </div>
   );
@@ -134,9 +204,9 @@ export function CenterBar({ value, max = 100 }: { value: number; max?: number })
 /** Position sur une fourchette de 0 à 100 (COT Index). */
 export function RangeMark({ value }: { value: number }) {
   return (
-    <div className="relative h-1.5 w-full bg-panel-3">
-      <span className="absolute inset-y-0 left-0 w-[10%] bg-down/45" /><span className="absolute inset-y-0 right-0 w-[10%] bg-up/45" />
-      <span className="absolute -inset-y-1 w-[3px] bg-fg" style={{ left: `calc(${Math.max(0, Math.min(100, value))}% - 1.5px)` }} />
+    <div className="groove relative h-1.5 w-full">
+      <span className="absolute inset-y-0 left-0 w-[12%] rounded-l-full bg-linear-to-r from-down/80 to-down/10" /><span className="absolute inset-y-0 right-0 w-[12%] rounded-r-full bg-linear-to-l from-up/80 to-up/10" />
+      <span className="knob absolute -inset-y-0.5 w-1.5" style={{ left: `calc(${Math.max(0, Math.min(100, value))}% - 3px)` }} />
     </div>
   );
 }

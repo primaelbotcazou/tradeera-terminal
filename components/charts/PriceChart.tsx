@@ -7,12 +7,14 @@ import {
 } from "lightweight-charts";
 import type { ChartEvent } from "@/lib/chartEvents";
 import { T, alpha } from "@/lib/theme";
+import { Backdrop, sessionBands, type Level } from "@/lib/chartBackdrop";
 import EventCard from "./EventCard";
+import { EventGlyph, bubbleTone } from "./EventBubble";
 
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume?: number }
 
 /** Événements proches à l'écran, réunis sous un seul repère */
-interface Cluster { id: string; x: number; items: ChartEvent[]; xs: Record<string, number>; upcoming: boolean }
+interface Cluster { id: string; x: number; y: number | null; tip: number; below: boolean; items: ChartEvent[]; xs: Record<string, number>; upcoming: boolean }
 
 // L'axe du temps de lightweight-charts est en UTC : en intraday, on décale chaque bougie de l'écart
 // du fuseau du navigateur pour afficher l'heure locale (heure de Paris), comme TradingView.
@@ -25,11 +27,12 @@ const fmtTime = (t: number, intraday: boolean) => {
 };
 
 const NO_EVENTS: ChartEvent[] = [];
+const NO_LEVELS: Level[] = [];
 const KIND_RANK = { eco: 2, trump: 1, news: 0 } as const;
 const rank = (e: ChartEvent) => e.impact * 10 + KIND_RANK[e.kind];
 
 export default function PriceChart({
-  candles, events = NO_EVENTS, selectedId, focusId, assetName, height = 420, digits = 2, live, showVolume = true, intraday = false, onEventClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false, onBar,
+  candles, events = NO_EVENTS, selectedId, focusId, assetName, height = 420, digits = 2, live, showVolume = true, intraday = false, onEventClick, line = false, overlay, overlays, onCrosshair, barSeconds, countdown = false, onBar, sessions = false, levels = NO_LEVELS,
 }: {
   candles: Candle[];
   /** Publications, actualités et posts à poser sous les bougies ; le détail s'ouvre au survol */
@@ -49,6 +52,8 @@ export default function PriceChart({
   onCrosshair?: (bar: Candle | null) => void; // bougie survolée (null = sortie du graphique)
   barSeconds?: number; // durée d'une bougie : le flux temps réel ouvre une nouvelle bougie à chaque période
   countdown?: boolean; // compte à rebours de clôture de la bougie, sous l'étiquette du dernier prix
+  sessions?: boolean; // séances de Tokyo, Londres et New York en fond (intraday)
+  levels?: Level[]; // niveaux de référence, en pointillés sous les bougies
   onBar?: (bar: Candle) => void; // bougie en cours, après chaque tick (légende OHLC)
 }) {
   const el = useRef<HTMLDivElement>(null);
@@ -56,6 +61,7 @@ export default function PriceChart({
   const main = useRef<ISeriesApi<"Candlestick"> | ISeriesApi<"Line"> | null>(null);
   const vol = useRef<ISeriesApi<"Histogram"> | null>(null);
   const ma = useRef<ISeriesApi<"Line"> | null>(null);
+  const back = useRef<Backdrop | null>(null);
   const extra = useRef(new Map<string, ISeriesApi<"Line">>());
   const hoverCb = useRef(onCrosshair);
   hoverCb.current = onCrosshair;
@@ -71,6 +77,7 @@ export default function PriceChart({
   eventsRef.current = events;
   const step = barSeconds ?? 86400;
   const [clusters, setClusters] = useState<Cluster[]>([]);
+  const [now, setNow] = useState<{ x: number; y: number; up: boolean } | null>(null); // dernier prix à l'écran
   const [frame, setFrame] = useState({ width: 0, axisW: 60, axisH: 26 });
   // Repère visé par la souris : sur le repère lui-même, ou sur les bougies au-dessus
   const [hotMark, setHotMark] = useState<string | null>(null);
@@ -105,8 +112,12 @@ export default function PriceChart({
     const ts = c.timeScale();
     const width = el.current.clientWidth, axisW = c.priceScale("right").width(), axisH = ts.height();
     setFrame((f) => (f.width === width && f.axisW === axisW && f.axisH === axisH ? f : { width, axisW, axisH }));
+    const lb = lastBar.current;
+    const nx = lb ? ts.timeToCoordinate(tx(lb.time) as UTCTimestamp) : null, ny = lb ? main.current?.priceToCoordinate(lb.close) ?? null : null;
+    setNow((p) => (nx == null || ny == null || nx < 0 || nx > width - axisW ? null : p && p.x === nx && p.y === ny ? p : { x: nx, y: ny, up: lb!.close >= lb!.open }));
     const first = bars[0].time, last = bars[bars.length - 1].time;
-    const snap = (t: number) => { let lo = 0, hi = bars.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (bars[m].time <= t) lo = m; else hi = m - 1; } return bars[lo].time; };
+    const indexAt = (t: number) => { let lo = 0, hi = bars.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (bars[m].time <= t) lo = m; else hi = m - 1; } return lo; };
+    const snap = (t: number) => bars[indexAt(t)].time;
     const out: Cluster[] = [];
     for (const e of [...eventsRef.current].sort((a, b) => a.time - b.time)) {
       if (e.time < first) continue;
@@ -122,9 +133,29 @@ export default function PriceChart({
       if (x == null || x < 14 || x > width - axisW - 8) continue;
       const g = out[out.length - 1];
       if (g && x - g.x < 16 + 8 * g.items[0].tag.length) { g.items.push(e); g.xs[e.id] = x; g.upcoming &&= e.time * 1000 > Date.now(); }
-      else out.push({ id: e.id, x, items: [e], xs: { [e.id]: x }, upcoming: e.time * 1000 > Date.now() });
+      else out.push({ id: e.id, x, y: null, tip: 0, below: false, items: [e], xs: { [e.id]: x }, upcoming: e.time * 1000 > Date.now() });
     }
-    for (const g of out) { g.items.sort((a, b) => rank(b) - rank(a) || b.time - a.time); g.id = g.items[0].id; }
+    // La bulle se pose au-dessus de la bougie de l'événement principal (en dessous si le haut de l'écran est trop près)
+    const spacing = ts.options().barSpacing, reach = Math.ceil(13 / spacing);
+    const yOf = (p: number) => main.current?.priceToCoordinate(p) ?? null;
+    let prev: Cluster | null = null;
+    for (const g of out) {
+      g.items.sort((a, b) => rank(b) - rank(a) || b.time - a.time);
+      g.id = g.items[0].id;
+      if (g.items[0].time >= last + step) { prev = null; continue; } // à venir : pas encore de bougie
+      g.x = g.xs[g.id];
+      const i = indexAt(g.items[0].time);
+      const near = bars.slice(Math.max(0, i - reach), i + reach + 1);
+      const top = yOf(Math.max(...near.map((b) => b.high))), low = yOf(Math.min(...near.map((b) => b.low)));
+      const tipTop = yOf(bars[i].high), tipLow = yOf(bars[i].low);
+      if (top == null || low == null || tipTop == null || tipLow == null) continue;
+      g.below = top - 34 < 66 && low + 40 < c.paneSize().height;
+      g.tip = g.below ? tipLow : tipTop;
+      g.y = g.below ? low + 12 : top - 34;
+      // Deux bulles voisines à la même hauteur : la seconde monte d'un cran
+      if (prev?.y != null && g.x - prev.x < 30 && Math.abs(g.y - prev.y) < 24) g.y = g.below ? prev.y + 25 : prev.y - 25;
+      prev = g;
+    }
     setClusters(out);
   }, [tx, step]);
 
@@ -140,7 +171,7 @@ export default function PriceChart({
         vertLine: { color: T.line2, width: 1, style: 0, labelBackgroundColor: T.line2 },
         horzLine: { color: T.line2, width: 1, style: 0, labelBackgroundColor: T.line2 },
       },
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: showVolume ? 0.24 : 0.1 } },
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.2, bottom: showVolume ? 0.24 : 0.1 } },
       timeScale: { borderVisible: false, timeVisible: intraday, secondsVisible: false, rightOffset: 10, barSpacing: 8, minBarSpacing: 0.5, shiftVisibleRangeOnNewBar: true },
       kineticScroll: { mouse: true, touch: true },
       // Déplacement libre : glisser dans le graphique (horizontal et vertical), molette pour zoomer,
@@ -157,6 +188,8 @@ export default function PriceChart({
           priceLineStyle: 2, priceLineWidth: 1,
           priceFormat: { type: "price", precision: digits, minMove: 1 / 10 ** digits },
         });
+    back.current = new Backdrop();
+    main.current.attachPrimitive(back.current);
     if (showVolume) {
       vol.current = c.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
       c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0.07 } });
@@ -204,10 +237,10 @@ export default function PriceChart({
     }
     realOf.current = map;
     const hasVol = data.some((d) => (d.volume || 0) > 0);
-    chart.current?.priceScale("right").applyOptions({ scaleMargins: { top: 0.14, bottom: showVolume && hasVol ? 0.24 : 0.1 } });
+    chart.current?.priceScale("right").applyOptions({ scaleMargins: { top: 0.2, bottom: showVolume && hasVol ? 0.24 : 0.12 } });
     if (line) (main.current as ISeriesApi<"Line">).setData(data.map((d) => ({ time: d.time, value: d.close })));
     else (main.current as ISeriesApi<"Candlestick">).setData(data);
-    vol.current?.setData(data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? alpha(T.up, 0.32) : alpha(T.down, 0.32) })));
+    vol.current?.setData(data.map((d) => ({ time: d.time, value: d.volume || 0, color: d.close >= d.open ? alpha(T.up, 0.28) : alpha(T.down, 0.28) })));
     lastBar.current = { ...real[real.length - 1] };
     // Après un rechargement des bougies, on réapplique la dernière cotation temps réel si elle est plus récente
     if (liveRef.current) applyLive(liveRef.current);
@@ -243,7 +276,15 @@ export default function PriceChart({
     }
   }, [overlays, digits, intraday, line, showVolume, tx]);
 
-  useEffect(() => { layoutEvents(); }, [events, candles, layoutEvents]);
+  // L'échelle des prix se recalcule à l'image suivante : les bulles se posent juste après
+  useEffect(() => { layoutEvents(); const t = setTimeout(layoutEvents, 60); return () => clearTimeout(t); }, [events, candles, height, layoutEvents]);
+  const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (settle.current) clearTimeout(settle.current); }, []);
+
+  // Fond : séances (recalculées quand une bougie s'ajoute) et niveaux de la veille
+  useEffect(() => {
+    back.current?.set({ bands: sessions && intraday && step <= 3600 ? sessionBands([...realOf.current.values()]) : [], levels, name: assetName ?? "", closes: shown.current.map((c) => c.close) });
+  }, [assetName, sessions, levels, candles, intraday, step, digits, line, showVolume]);
 
   // Mise à jour temps réel : la bougie en cours bouge à chaque cotation, et une nouvelle bougie
   // s'ouvre quand la période est écoulée (unités intraday jusqu'à 4 h)
@@ -267,8 +308,9 @@ export default function PriceChart({
     try {
       if (line) (main.current as ISeriesApi<"Line">).update({ time: at as UTCTimestamp, value: bar.close });
       else (main.current as ISeriesApi<"Candlestick">).update({ ...bar, time: at as UTCTimestamp });
+      settle.current ??= setTimeout(() => { settle.current = null; layoutEvents(); }, 200);
     } catch { /* bougie plus ancienne que la dernière affichée (changement d'heure) : ignorée */ }
-  }, [barSeconds, line, tx]);
+  }, [barSeconds, line, tx, layoutEvents]);
   const liveRef = useRef(live);
   liveRef.current = live;
   useEffect(() => { if (live) applyLive(live); }, [live, applyLive]);
@@ -320,10 +362,9 @@ export default function PriceChart({
     : open === under && !hotMark ? [...open.items].sort((a, b) => Math.abs(open.xs[a.id] - hotX!) - Math.abs(open.xs[b.id] - hotX!))
       : focusId && !hotMark && open.items.some((i) => i.id === focusId) ? [...open.items].sort((a, b) => Number(b.id === focusId) - Number(a.id === focusId)) : open.items;
   const openX = open ? open.xs[items[0].id] : 0;
-  // La fiche se place du côté où il n'y a pas de bougies : en haut si le prix est dans la moitié basse
-  const bar = items.length ? [...shown.current].reverse().find((c) => c.time <= items[0].time) : undefined;
-  const barY = bar ? main.current?.priceToCoordinate((bar.high + bar.low) / 2) : null;
-  const onTop = barY != null && barY > (height - frame.axisH) * 0.5;
+  // La fiche s'ouvre à gauche de la bougie, à hauteur de la bulle : ce que le prix a fait ensuite reste visible
+  const cardLeft = openX - 20 - cardW >= 8 ? openX - 20 - cardW : openX + 20 + cardW < plotW ? openX + 20 : Math.max(8, plotW - cardW - 8);
+  const cardTop = open?.y != null ? Math.max(34, Math.min(open.y - 8, height - frame.axisH - 270)) : null;
 
   return (
     <div className="relative w-full" style={{ height }} onMouseLeave={() => { setHotX(null); setHotMark(null); }}>
@@ -337,30 +378,49 @@ export default function PriceChart({
       {countdown && <div ref={cdEl} className="num pointer-events-none absolute right-0 top-0 z-10 h-[17px] text-center text-[12px] font-medium leading-[17px] opacity-0" title="Temps restant avant la clôture de la bougie" />}
       {free && (
         <button onClick={recenter} style={{ right: frame.axisW + 10, bottom: frame.axisH + 34 }}
-          className="absolute z-10 rounded-md bg-panel-3 px-3 py-1.5 text-[13px] font-medium text-fg hover:bg-line-2">
+          className="btn-electric card-in absolute z-10 px-3 py-1.5 text-[13px] font-medium">
           Recentrer
         </button>
       )}
 
-      {/* Repères d'événements, posés sur l'axe du temps */}
-      <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden">
+      {now && live && (
+        <span className="pointer-events-none absolute z-[4] h-2 w-2 transition-all duration-200" style={{ left: now.x - 4, top: now.y - 4 }}>
+          <span className={clsx("ping-soft absolute inset-0 rounded-full", now.up ? "bg-up" : "bg-down")} />
+          <span className={clsx("absolute inset-0 rounded-full ring-2 ring-white/80", now.up ? "bg-up" : "bg-down")} />
+        </span>
+      )}
+
+      {/* Bulles posées sur les bougies ; ce qui est à venir attend sur l'axe du temps */}
+      <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" style={{ right: frame.axisW }}>
         {clusters.map((k) => {
-          const on = k === open || k === marked, e = k.items[0];
+          const on = k === open || k === marked, e = k.items[0], more = k.items.length - 1;
+          const label = `${e.title}${more ? ` et ${more} autres` : ""}`;
+          const act = {
+            "aria-label": label, onMouseEnter: () => setHotMark(k.id), onMouseLeave: () => setHotMark(null), onFocus: () => setHotMark(k.id), onBlur: () => setHotMark(null),
+            onClick: () => { setPinned((p) => (p === k.id ? null : k.id)); onEventClick?.(e); },
+          };
+          if (k.y == null) return (
+            <div key={k.id}>
+              {(on || e.impact === 3) && <span className={clsx("absolute top-0 w-px", on ? "bg-accent" : "border-l border-dashed border-line-2")} style={{ left: k === open ? openX : k.x, bottom: frame.axisH + 24 }} />}
+              <button {...act} className={clsx("pointer-events-auto absolute flex h-5 -translate-x-1/2 items-center rounded-full px-1.5 text-[11px] font-semibold leading-none ring-1 ring-inset", on ? "z-10 bg-fg text-bg ring-fg" : "bg-bg text-accent ring-electric-2")}
+                style={{ left: k.x, bottom: frame.axisH + 3 }}>{e.tag}{more > 0 && <span className="ml-1 font-normal opacity-75">{k.items.length}</span>}</button>
+            </div>
+          );
+          const color = on ? "bubble-on" : bubbleTone(e.kind, e.impact);
+          const fresh = !on && Date.now() / 1000 - e.time < 3600;
           return (
             <div key={k.id}>
-              {(on || (k.upcoming && e.impact === 3)) && (
-                <span className={clsx("absolute top-0 w-px", on ? "bg-accent" : "border-l border-dashed border-line-2")} style={{ left: k === open ? openX : k.x, bottom: frame.axisH + 24 }} />
-              )}
-              <button aria-label={`${e.title}${k.items.length > 1 ? ` et ${k.items.length - 1} autres` : ""}`}
-                onMouseEnter={() => setHotMark(k.id)} onMouseLeave={() => setHotMark(null)} onFocus={() => setHotMark(k.id)} onBlur={() => setHotMark(null)}
-                onClick={() => { setPinned((p) => (p === k.id ? null : k.id)); onEventClick?.(e); }}
-                className={clsx("pointer-events-auto absolute flex h-5 -translate-x-1/2 items-center rounded-xs px-1 text-[11px] font-semibold leading-none",
-                  on ? "z-10 bg-fg text-bg"
-                    : e.kind === "trump" ? "bg-gold text-bg"
-                      : e.kind === "news" ? "bg-panel-3 text-dim"
-                        : e.impact === 3 ? "bg-electric-2 text-white" : "bg-panel-2 text-accent ring-1 ring-inset ring-electric-2")}
-                style={{ left: k.x, bottom: frame.axisH + 3 }}>
-                {e.tag}{k.items.length > 1 && <span className="ml-1 font-normal opacity-75">{k.items.length}</span>}
+              {on && <span className="absolute inset-y-0 w-px bg-accent/50" style={{ left: k === open ? openX : k.x, bottom: frame.axisH }} />}
+              {/* Fil entre la bulle et la mèche */}
+              <span className={clsx("absolute w-px", on ? "bg-fg" : "bg-line-2")} style={{ left: k.x, top: k.below ? k.tip + 2 : k.y + 28, height: Math.max(0, k.below ? k.y - k.tip - 8 : k.tip - k.y - 30) }} />
+              <button {...act} className="pointer-events-auto absolute -translate-x-1/2 transition-transform duration-200 hover:scale-115" style={{ left: k.x, top: k.y, zIndex: on ? 10 : undefined }}>
+                {/* Moins d'une heure : la bulle émet une onde */}
+                {fresh && <span className={clsx("ping-soft absolute inset-0 rounded-full opacity-60", color)} />}
+                <span className={clsx("pop relative grid h-[22px] min-w-[22px] place-items-center rounded-full text-[11px] font-bold leading-none", e.kind === "eco" && "px-1.5", color)}>
+                <svg viewBox="0 0 10 6" width="10" height="6" className={clsx("absolute left-1/2 -translate-x-1/2", k.below ? "-top-[5px] rotate-180" : "-bottom-[5px]")} aria-hidden><path d="M0 0h10L5 6z" fill="var(--tip)" /></svg>
+                <EventGlyph kind={e.kind} tag={e.tag} />
+                {more > 0 && <span className="num absolute -right-2 -top-1.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-panel-3 px-0.5 text-[9.5px] font-semibold text-fg">{k.items.length}</span>}
+                </span>
               </button>
             </div>
           );
@@ -369,7 +429,7 @@ export default function PriceChart({
 
       {open && plotW > 0 && (
         <EventCard items={items} candles={shown.current} barSeconds={step} assetName={assetName} interactive={has(pinned) === open}
-          style={{ width: cardW, ...(onTop ? { top: 34 } : { bottom: frame.axisH + 32 }), left: Math.max(8, openX + 14 + cardW < plotW ? openX + 14 : openX - 14 - cardW < 8 ? Math.min(8, plotW - cardW - 8) : openX - 14 - cardW) }} />
+          style={{ width: cardW, left: cardLeft, ...(cardTop != null ? { top: cardTop } : { bottom: frame.axisH + 32 }) }} />
       )}
     </div>
   );

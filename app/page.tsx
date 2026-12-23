@@ -8,7 +8,8 @@ import "react-resizable/css/styles.css";
 import { useApi } from "@/lib/useApi";
 import { useBinanceTrade } from "@/lib/useBinance";
 import { useFlash } from "@/lib/useFlash";
-import { Panel, Segmented, Skeleton, ErrorState, Sparkline, LiveDot, CenterBar, RangeMark, Ccy } from "@/components/ui";
+import { useAsset } from "@/lib/useAsset";
+import { Panel, Rolling, Segmented, Skeleton, ErrorState, Sparkline, LiveDot, CenterBar, RangeMark, Ccy } from "@/components/ui";
 import PriceChart, { type Candle } from "@/components/charts/PriceChart";
 import AssetPicker from "@/components/widgets/AssetPicker";
 import { TrumpCard, type TrumpItem } from "@/components/widgets/Trump";
@@ -28,7 +29,7 @@ const WIDGETS: Record<WId, string> = {
   quotes: "Cotations clés", chart: "Graphique", events: "Annonces à fort impact", strength: "Force des devises",
   trump: "Trump Monitor", cot: "Positionnement COT", markets: "Marchés du jour",
 };
-const ROW = 45, GAP = 1;
+const ROW = 36, GAP = 12;
 const DEFAULT: Layouts = {
   lg: [
     { i: "quotes", x: 0, y: 0, w: 12, h: 2, minH: 2 },
@@ -58,18 +59,18 @@ const DEFAULT: Layouts = {
     { i: "markets", x: 0, y: 48, w: 1, h: 9 },
   ],
 };
-const STORE = "olin-dashboard-v2";
+const STORE = "olin-dashboard-v3";
 
 function QuoteCell({ q, live }: { q: QuoteDTO; live?: number }) {
   const { price, pct } = liveQuote(q, live);
   return (
-    <div className="num flex items-center justify-between gap-3 px-5 py-3">
+    <div className="num flex items-center justify-between gap-2 px-4 py-2">
       <div className="min-w-0">
         <p className="truncate text-[13px] text-dim">{q.name}</p>
-        <p className={clsx("text-[22px] font-semibold leading-tight", useFlash(price))}>{fmtNum(price, Math.min(q.digits, 4))}</p>
+        <p className={clsx("text-[20px] font-semibold leading-tight", useFlash(price))}><Rolling>{fmtNum(price, Math.min(q.digits, 4))}</Rolling></p>
         <p className={clsx("text-[13px]", pct >= 0 ? "text-up" : "text-down")}>{fmtPct(pct)}</p>
       </div>
-      <Sparkline data={q.spark} width={64} height={32} color="var(--color-dim)" />
+      <Sparkline data={q.spark} width={52} height={30} color={pct >= 0 ? "var(--color-up)" : "var(--color-down)"} />
     </div>
   );
 }
@@ -111,7 +112,7 @@ const more = (href: string, label: string) => <Link href={href} className="text-
 export default function Home() {
   const { data: quotes } = useApi<QuoteDTO[]>(`/api/quotes?ids=${KEY.join(",")}`, 15);
   const btc = useBinanceTrade("btcusdt");
-  const [asset, setAsset] = useState("XAUUSD");
+  const [asset, setAsset] = useAsset();
   const [iv, setIv] = useState<IV>("15m");
   const [edit, setEdit] = useState(false);
   const [layouts, setLayouts] = useState<Layouts>(DEFAULT);
@@ -219,9 +220,9 @@ export default function Home() {
       case "markets":
         return (
           <Panel className="h-full" title="Marchés du jour" right={<>{more("/heatmap", "Tout voir")}{close}</>} bodyClass="overflow-y-auto pt-1">
-            <div className="num grid grid-cols-3 gap-px">
+            <div className="num grid grid-cols-3 gap-1 px-3 pb-3">
               {(heat?.cells || []).slice(0, 18).map((c) => (
-                <div key={c.id} className="px-3 py-2" style={{ background: heatColor(c.d1, 2) }}>
+                <div key={c.id} className="tile rounded-md px-3 py-2" style={{ background: heatColor(c.d1, 2) }}>
                   <p className="truncate text-[13px]">{c.name}</p><p className="font-semibold">{fmtPct(c.d1)}</p>
                 </div>
               ))}
@@ -236,9 +237,9 @@ export default function Home() {
   const mobile = bp === "sm";
 
   return (
-    <div className={clsx("relative flex flex-col", edit && "dash-editing")}>
+    <div className={clsx("relative flex flex-col overflow-x-clip", edit && "dash-editing")}>
       {!mobile && (
-        <div className={clsx("flex flex-wrap items-center gap-4 border-line px-5 py-2 text-[13px]", edit ? "border-b" : "order-last justify-end border-t")}>
+        <div className={clsx("flex flex-wrap items-center gap-4 px-2 text-[13px]", edit ? "pb-3" : "order-last justify-end pt-2")}>
           {edit && <p className="mr-auto text-dim">Glisse les blocs pour les déplacer, tire le coin en bas à droite pour les agrandir. La disposition reste sur cet appareil.</p>}
           {edit && hidden.map((w) => (
             <button key={w} onClick={() => { const h = hidden.filter((x) => x !== w); setHidden(h); save(layouts, h); }} className="text-accent hover:underline">Afficher {WIDGETS[w].toLowerCase()}</button>
@@ -250,7 +251,7 @@ export default function Home() {
       <Grid className="dash"
         containerPadding={[0, 0]}
         layouts={layouts}
-        breakpoints={{ lg: 1200, md: 760, sm: 0 }}
+        breakpoints={{ lg: 1100, md: 760, sm: 0 }}
         cols={{ lg: 12, md: 6, sm: 1 }}
         rowHeight={ROW}
         margin={[GAP, GAP]}

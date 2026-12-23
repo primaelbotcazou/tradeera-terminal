@@ -20,14 +20,25 @@ export const LEGEND = { top: 0, left: 0, textStyle: { color: T.dim, fontSize: 13
 
 export const TOOLTIP = {
   trigger: "axis" as const,
-  backgroundColor: T.raised,
-  borderColor: T.line2,
-  borderRadius: 4,
-  shadowBlur: 0, shadowColor: "transparent",
-  extraCssText: "box-shadow:none",
+  backgroundColor: "transparent", borderWidth: 0, padding: [10, 14],
+  className: "float",
   textStyle: { color: T.fg, fontSize: 13, fontFamily: T.font },
   axisPointer: { type: "line" as const, lineStyle: { color: T.line2, type: "solid" as const }, crossStyle: { color: T.line2 }, label: { backgroundColor: T.line2 } },
 };
+
+type Series = { type?: string; itemStyle?: { color?: unknown }; lineStyle?: { width?: number; color?: unknown } };
+
+/** Finition commune : coins arrondis sur les barres, halo sous la courbe principale */
+function finish(option: EChartsCoreOption): EChartsCoreOption {
+  const list = option.series as Series[] | undefined;
+  if (!Array.isArray(list)) return option;
+  return {
+    ...option,
+    series: list.map((s) => s.type === "bar" ? { ...s, itemStyle: { borderRadius: 3, ...s.itemStyle } }
+      : s.type === "line" && (s.lineStyle?.width ?? 0) >= 2 && typeof s.lineStyle?.color === "string"
+        ? { ...s, lineStyle: { ...s.lineStyle, shadowColor: s.lineStyle.color, shadowBlur: 10 } } : s),
+  };
+}
 
 export default function EChart({ option, height = 320, className }: { option: EChartsCoreOption; height?: number | string; className?: string }) {
   const el = useRef<HTMLDivElement>(null);
@@ -40,7 +51,7 @@ export default function EChart({ option, height = 320, className }: { option: EC
     return () => { ro.disconnect(); inst.current?.dispose(); };
   }, []);
   useEffect(() => {
-    inst.current?.setOption({ backgroundColor: "transparent", animation: false, textStyle: { fontFamily: T.font }, ...option }, true);
+    inst.current?.setOption({ backgroundColor: "transparent", animationDuration: 700, animationEasing: "cubicOut", animationDurationUpdate: 300, textStyle: { fontFamily: T.font }, ...finish(option) }, true);
     // Le canvas mesure le texte tout de suite : on redessine quand la police est chargée
     void document.fonts?.ready.then(() => inst.current?.resize());
   }, [option]);

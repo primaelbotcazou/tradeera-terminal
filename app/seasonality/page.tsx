@@ -6,6 +6,7 @@ import { useApi } from "@/lib/useApi";
 import { Panel, Segmented, Skeleton, ErrorState } from "@/components/ui";
 import EChart, { AXIS, LEGEND, TOOLTIP } from "@/components/charts/EChart";
 import AssetPicker from "@/components/widgets/AssetPicker";
+import { useAsset } from "@/lib/useAsset";
 import { useMounted } from "@/lib/useMounted";
 import { MONTHS, fmtPct, fmtNum, tone, heatColor } from "@/lib/format";
 
@@ -18,7 +19,7 @@ interface Season {
 const dayLabel = (d: number) => { const dt = new Date(Date.UTC(2023, 0, d)); return `${dt.getUTCDate()} ${MONTHS[dt.getUTCMonth()]}`; };
 
 export default function SeasonalityPage() {
-  const [asset, setAsset] = useState("XAUUSD");
+  const [asset, setAsset] = useAsset();
   const [years, setYears] = useState<"5" | "10" | "15" | "20">("15");
   const { data, error, isLoading } = useApi<Season>(`/api/seasonality?id=${asset}&years=${years}`, 3600);
   const mounted = useMounted();
@@ -38,7 +39,8 @@ export default function SeasonalityPage() {
       series: [
         { name: `Moyenne ${data.years.length} ans`, type: "line", data: data.path.map((p) => +p.avg.toFixed(3)), showSymbol: false, lineStyle: { width: 2, color: T.gold }, itemStyle: { color: T.gold },
           markLine: { silent: true, symbol: "none", lineStyle: { color: T.accent, type: "solid", width: 1 }, label: { color: T.accent, formatter: "Aujourd'hui", fontSize: 10 }, data: [{ xAxis: dayLabel(today) }] } },
-        { name: `${new Date().getFullYear()}`, type: "line", data: days.map((d) => (cur.has(d) ? +cur.get(d)!.toFixed(3) : null)), showSymbol: false, connectNulls: true, lineStyle: { width: 2, color: T.accent }, itemStyle: { color: T.accent } },
+        { name: `${new Date().getFullYear()}`, type: "line", data: days.map((d) => (cur.has(d) ? +cur.get(d)!.toFixed(3) : null)), showSymbol: false, connectNulls: true, lineStyle: { width: 2, color: T.accent }, itemStyle: { color: T.accent },
+          areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: alpha(T.accent, 0.28) }, { offset: 1, color: alpha(T.accent, 0) }] } } },
       ],
     };
   }, [data, today]);
@@ -94,9 +96,9 @@ export default function SeasonalityPage() {
               {isLoading && !data ? <Skeleton className="h-[300px]" /> : <EChart option={monthOpt} height={300} />}
             </Panel>
             <Panel title="Année par année">
-              <div className="num grid grid-cols-4 gap-px sm:grid-cols-5">
+              <div className="num grid grid-cols-4 gap-1 sm:grid-cols-5">
                 {[...(data?.yearly || [])].reverse().map((y) => (
-                  <div key={y.year} className="px-3 py-2.5" style={{ background: heatColor(y.ret, 25) }}><p className="text-[13px] opacity-80">{y.year}</p><p className="font-semibold">{fmtPct(y.ret, 1)}</p></div>
+                  <div key={y.year} className="tile rounded-md px-3 py-2.5" style={{ background: heatColor(y.ret, 25) }}><p className="text-[13px] opacity-80">{y.year}</p><p className="font-semibold">{fmtPct(y.ret, 1)}</p></div>
                 ))}
               </div>
             </Panel>

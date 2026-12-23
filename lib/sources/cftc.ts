@@ -174,7 +174,7 @@ async function fetchDetailed(kind: ReportKind, since: string): Promise<Map<strin
   return out;
 }
 
-function rangeIndex(values: number[], v: number) {
+export function rangeIndex(values: number[], v: number) {
   const min = Math.min(...values), max = Math.max(...values);
   return max === min ? 50 : ((v - min) / (max - min)) * 100;
 }

@@ -28,14 +28,14 @@ export default function HeatmapPage() {
   return (
     <div className="desk">
       <section>
-        <div className="border-b border-line px-3"><Segmented value={tf} onChange={setTf} options={tfs.map((k) => ({ value: k, label: TF_LABEL[k] }))} /></div>
+        <div className="px-4 pb-2 pt-4"><Segmented value={tf} onChange={setTf} options={tfs.map((k) => ({ value: k, label: TF_LABEL[k] }))} /></div>
         {error ? <div className="p-5"><ErrorState error={error} /></div> : isLoading && !data ? <Skeleton className="m-5 h-96" /> : groups.map(([g, cells]) => (
-          <div key={g} className="num grid border-b border-line last:border-0 md:grid-cols-[150px_minmax(0,1fr)]">
-            <h2 className="px-5 py-3 text-[15px] font-semibold">{CLASS_LABEL[g]}</h2>
-            <div className="grid grid-cols-2 gap-px bg-bg sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
+          <div key={g} className="num grid px-4 pb-3 last:pb-4 md:grid-cols-[132px_minmax(0,1fr)]">
+            <h2 className="px-1 py-3 text-[15px] font-semibold">{CLASS_LABEL[g]}</h2>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
               {cells.map((c) => (
-                <div key={c.id} className="bg-bg">
-                  <div className="flex h-full items-center justify-between gap-2 px-4 py-3" style={{ background: heatColor(c[tf], SCALE[tf]) }}>
+                <div key={c.id} className="tile rounded-[10px]">
+                  <div className="flex h-full items-center justify-between gap-2 rounded-[10px] px-4 py-3" style={{ background: heatColor(c[tf], SCALE[tf]) }}>
                     <div className="min-w-0"><p className="truncate font-medium">{c.name}</p><p className="text-[13px] opacity-80">{fmtNum(c.price, Math.min(BY_ID[c.id]?.digits ?? 2, 4))}</p></div>
                     <div className="text-right"><p className="text-[18px] font-semibold">{fmtPct(c[tf])}</p><Sparkline data={c.spark} width={64} height={18} color="rgba(255,255,255,.75)" /></div>
                   </div>

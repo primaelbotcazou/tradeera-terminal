@@ -2,13 +2,17 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { useApi } from "@/lib/useApi";
-import { Panel, Segmented, Badge, Skeleton, ErrorState, Bar, CenterBar } from "@/components/ui";
+import { Panel, Segmented, Badge, Skeleton, ErrorState, CenterBar, Ring } from "@/components/ui";
 import { type Candle } from "@/components/charts/PriceChart";
 import TradingChart, { FreshDot, TIMEFRAMES, type Timeframe } from "@/components/charts/TradingChart";
 import { BY_ID } from "@/lib/instruments";
 import { useEdition } from "@/lib/useEdition";
-import { trumpEvent } from "@/lib/chartEvents";
-import { TrumpCard, Score, type TrumpItem } from "@/components/widgets/Trump";
+import { useAsset } from "@/lib/useAsset";
+import TrumpPulse from "@/components/widgets/TrumpPulse";
+import ReactionStrip, { type ReactionRow } from "@/components/widgets/ReactionStrip";
+import { priceReaction, trumpEvent } from "@/lib/chartEvents";
+import { T } from "@/lib/theme";
+import { TrumpCard, type Measure, type TrumpItem } from "@/components/widgets/Trump";
 import { fmtPct, tone, timeAgo } from "@/lib/format";
 import {
   enrichAgenda, dayRisk, groupDuplicates, marketRead, nyToday, fmtClock, untilLabel, EVENT_META,
@@ -32,7 +36,7 @@ export default function TrumpPage() {
   const { data: agendaRaw, error: aErr } = useApi<AgendaRaw[]>("/api/agenda", 600);
   const [kind, setKind] = useState<"all" | "post" | "high">("all");
   const [sel, setSel] = useState<TrumpItem | null>(null);
-  const [asset, setAsset] = useState("XAUUSD");
+  const [asset, setAsset] = useAsset();
   const [tf, setTf] = useState<Timeframe>("15m");
   const [tz, setTz] = useState<Tz>("Europe/Paris");
   const [keyOnly, setKeyOnly] = useState<"key" | "all">("key");
@@ -82,11 +86,42 @@ export default function TrumpPage() {
     return { gold: norm(acc.gold), nasdaq: norm(acc.nasdaq), eurusd: norm(acc.eurusd), n: acc.n };
   }, [groups]);
 
-  const themes = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const i of all) for (const t of i.themes) m.set(t.label, (m.get(t.label) || 0) + 1);
-    return [...m].sort((a, b) => b[1] - a[1]).slice(0, 7);
-  }, [all]);
+  // Réaction mesurée de l'actif suivi après chaque titre, toujours sur les bougies 15 minutes
+  const { data: px15 } = useApi<{ candles: Candle[] }>(`/api/candles?id=${asset}&interval=15m`, 30);
+  const measures = useMemo(() => {
+    const cs = px15?.candles ?? [], out = new Map<string, Measure>();
+    if (cs.length < 20) return { out, ordinary: null };
+    // Mouvement ordinaire : variation médiane sur une heure
+    const hours = cs.slice(4).map((c, i) => Math.abs(c.close / cs[i].close - 1) * 100).sort((a, b) => a - b);
+    const ordinary = hours[hours.length >> 1];
+    for (const { main } of groups) {
+      const moves = priceReaction(cs, new Date(main.date).getTime() / 1000, 900);
+      const m = moves.find((x) => x.label === "1 h") ?? moves[0];
+      const dir = main.assets.find((a) => a.id === asset)?.dir ?? 0;
+      if (m) out.set(main.id, { name: ins.name, pct: m.pct, after: m.label, expected: dir, ordinary: m.label === "1 h" ? ordinary : ordinary / 2 });
+    }
+    return { out, ordinary };
+  }, [px15, groups, asset, ins]);
+
+  // Les mêmes mesures rangées par thème : un point par titre
+  const themes = useMemo<ReactionRow[]>(() => {
+    const m = new Map<string, ReactionRow>();
+    for (const { main } of groups) {
+      const r = measures.out.get(main.id);
+      if (!r || r.after !== "1 h") continue;
+      for (const t of main.themes) {
+        const row = m.get(t.id) ?? { kind: t.id, label: t.label, amplitude: null, hawk: null, dove: null, points: [] };
+        row.points.push({ id: main.id, date: main.date, when: timeAgo(main.date), display: main.title.length > 70 ? main.title.slice(0, 68) + "…" : main.title, pct: r.pct, side: r.expected > 0 ? "hawkish" : r.expected < 0 ? "dovish" : "neutral" });
+        m.set(t.id, row);
+      }
+    }
+    const avg = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+    return [...m.values()].map((r) => ({
+      ...r, next: `${r.points.length} titre${r.points.length > 1 ? "s" : ""}`,
+      amplitude: avg(r.points.map((p) => Math.abs(p.pct))),
+      hawk: avg(r.points.filter((p) => p.side === "hawkish").map((p) => p.pct)), dove: avg(r.points.filter((p) => p.side === "dovish").map((p) => p.pct)),
+    })).sort((a, b) => b.points.length - a.points.length).slice(0, 6);
+  }, [groups, measures]);
 
   // Sur le graphique : posts et actualités à fort impact seulement
   const events = useMemo(() => all.filter((i) => (i.kind === "post" ? i.score >= 25 : i.score >= 50) || i.id === sel?.id).map(trumpEvent), [all, sel]);
@@ -127,9 +162,12 @@ export default function TrumpPage() {
       <div className="desk lg:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))]">
         <section className="px-5 py-5">
           {lastPost ? (
-            <button onClick={() => pick(lastPost)} className="block w-full text-left hover:text-accent">
-              <p className="text-[13px] text-mute">Dernier post, {timeAgo(lastPost.date)}, impact <Score score={lastPost.score} /></p>
-              <p className="mt-1 line-clamp-3 text-[19px] font-semibold leading-snug">{lastPost.title}</p>
+            <button onClick={() => pick(lastPost)} className="flex w-full items-center gap-5 text-left hover:text-accent">
+              <Ring value={lastPost.score} size={84} />
+              <span className="min-w-0">
+                <span className="block text-[13px] text-mute">Dernier post, {timeAgo(lastPost.date)}</span>
+                <span className="mt-1 line-clamp-3 text-[18px] font-semibold leading-snug">{lastPost.title}</span>
+              </span>
             </button>
           ) : <Skeleton className="h-20" />}
         </section>
@@ -154,13 +192,16 @@ export default function TrumpPage() {
         </section>
         <section className="px-5 py-5">
           <p className="text-[13px] text-mute">Risque de titres aujourd&apos;hui</p>
-          <p className="num mt-1 text-[19px] font-semibold leading-snug"><span className={riskTone}>{risk.level}</span> <span className="text-dim">{risk.score}/100</span></p>
+          <div className="mt-1.5 flex items-center gap-3">
+            <Ring value={risk.score} size={56} tone={risk.level === "Élevé" ? "down" : risk.level === "Moyen" ? "gold" : "up"} />
+            <p className={clsx("text-[19px] font-semibold leading-snug", riskTone)}>{risk.level}</p>
+          </div>
           {full && showMethod && (
             <ul className="mt-1 text-[13px] text-dim">
               {risk.parts.length ? risk.parts.map((p) => <li key={p.label} className="num flex justify-between gap-2"><span className="truncate">{p.label}</span><span className="text-fg">+{p.points}</span></li>) : <li>Aucun facteur aujourd&apos;hui.</li>}
             </ul>
           )}
-          {!showMethod && <p className="mt-0.5 text-[13px] text-mute">Apparitions filmées, signatures, diplomatie et titres des dernières 24 h.</p>}
+          {!showMethod && <p className="mt-1.5 text-[13px] leading-snug text-mute">Selon l&apos;agenda et les titres des dernières 24 h.</p>}
           {full && <button onClick={() => setShowMethod((v) => !v)} className="mt-0.5 text-[13px] text-accent hover:underline">{showMethod ? "Masquer le calcul" : "Voir le calcul"}</button>}
         </section>
       </div>
@@ -183,28 +224,36 @@ export default function TrumpPage() {
                   ))}
                 </dl>
               </>
-            ) : <p className="text-dim">{sel ? "Cet élément est hors de la période affichée : choisis une unité de temps plus longue (1H, 4H ou 1J)." : "Choisis un post du fil ou un repère du graphique pour mesurer la réaction du marché après 1 h, 4 h et 24 h."}</p>}
+            ) : sel ? <p className="text-dim">Cet élément est hors de la période affichée : choisis une unité de temps plus longue (1H, 4H ou 1J).</p>
+              : <TrumpPulse items={all} onPick={pick} />}
           </section>
         </div>
 
         {/* Sur grand écran, le fil prend exactement la hauteur de la colonne graphique */}
         <div className="relative min-w-0">
           <section className="flex flex-col xl:absolute xl:inset-0">
-            <header className="flex items-center justify-between gap-3 border-b border-line px-3 pt-2">
-              <Segmented value={kind} onChange={setKind} options={[{ value: "all", label: "Tout" }, { value: "post", label: "Ses posts" }, { value: "high", label: "Fort impact" }]} />
+            <header className="flex items-center justify-between gap-3 border-b border-line px-4 pb-3 pt-4">
+              <Segmented size="xs" value={kind} onChange={setKind} options={[{ value: "all", label: "Tout" }, { value: "post", label: "Ses posts" }, { value: "high", label: "Fort impact" }]} />
               <span className="px-2"><FreshDot {...feedFresh} /></span>
             </header>
             <div className="max-h-[640px] min-h-0 flex-1 overflow-y-auto xl:max-h-none">
               {error ? <div className="p-5"><ErrorState error={error} /></div> : isLoading && !data ? (
                 <div className="space-y-3 p-5">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-16" />)}</div>
               ) : feed.length ? feed.map(({ main, repeats }) => (
-                <TrumpCard key={main.id} it={main} repeats={repeats} withRead active={sel?.id === main.id} onClick={() => pick(main)} />
+                <TrumpCard key={main.id} it={main} repeats={repeats} withRead measure={measures.out.get(main.id)} active={sel?.id === main.id} onClick={() => pick(main)} />
               )) : <p className="p-5 text-dim">Rien pour ce filtre.</p>}
               {data?.errors?.map((e) => <p key={e} className="px-5 py-2 text-[13px] text-mute">{e}</p>)}
             </div>
           </section>
         </div>
       </div>
+
+      {full && themes.length > 0 && (
+        <Panel title={`${ins.name} : réaction à ses mots`} subtitle={`Un point par titre récent, placé selon la variation une heure après. Bande grise : une heure ordinaire (${measures.ordinary!.toFixed(2).replace(".", ",")} %).`} bodyClass="pb-4 pt-1">
+          <ReactionStrip rows={themes} ordinary={measures.ordinary} selected={sel?.id} onSelect={(id) => { const it = all.find((x) => x.id === id); if (it) setSel(it); }}
+            cols={["Attendu ↑", "Attendu ↓"]} sides={{ hawkish: { color: T.up, label: "Hausse attendue" }, dovish: { color: T.down, label: "Baisse attendue" }, neutral: { color: T.mute, label: "Pas d'effet attendu" } }} />
+        </Panel>
+      )}
 
       {/* Agenda et biais */}
       <div className="desk xl:grid-cols-[minmax(0,1fr)_400px]">
@@ -247,18 +296,6 @@ export default function TrumpPage() {
               ))}
             </div>
           </Panel>
-          {full && (
-            <Panel title="Thèmes du moment">
-              <div className="space-y-2">
-                {themes.map(([t, n]) => (
-                  <div key={t} className="num flex items-center gap-3 text-[13px]">
-                    <span className="w-36 shrink-0 truncate text-dim">{t}</span><Bar value={n} max={themes[0]?.[1] || 1} tone="neutral" /><span className="w-6 text-right">{n}</span>
-                  </div>
-                ))}
-                {!themes.length && <p className="text-dim">Pas encore assez de titres.</p>}
-              </div>
-            </Panel>
-          )}
         </div>
       </div>
     </div>
